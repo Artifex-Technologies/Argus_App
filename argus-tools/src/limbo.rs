@@ -36,8 +36,10 @@ use crate::{Error, Result};
 pub const DEFAULT_SOCKET: &str = "/run/limbo/agent.sock";
 pub const BUILD_PROFILE: &str = "argus-fap-build";
 pub const FETCH_PROFILE: &str = "argus-fap-fetch";
-/// Limbo's server-side cap on a run's bundle (internal/runs/runs.go maxBundle).
-pub const MAX_BUNDLE: usize = 40 << 10;
+/// The largest bundle Argus's build profile takes: its `max_bundle_bytes` (limbo/argus-fap-build.json), Limbo's ceiling for a
+/// profile (Limbo's rust/limbo/src/runs.rs MAX_BUNDLE_CEILING, since 2026-12-01; 40 KiB before, when apps with many images
+/// did not fit).
+pub const MAX_BUNDLE: usize = 1 << 20;
 /// Local source folders: refuse anything this big before compressing.
 pub const MAX_SOURCE_BYTES: u64 = 32 << 20;
 pub const MAX_SOURCE_FILES: usize = 5000;

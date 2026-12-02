@@ -12,7 +12,7 @@ validation runs over Limbo's agent socket, the interface Sarina already uses (Li
 |---|---|---|---|
 | 1. Fetch (git URL only) | guest from profile `argus-fap-fetch` | `internet-only` | `git clone --depth 1 --no-recurse-submodules` of the URL (https only, a strict character set, single-quoted). Nothing from the repository is executed. The app folder is packed as a .tgz (screenshots, docs, `.git` and binaries left out) and printed as base64 with its SHA-256. |
 | 2. Hand-over | this PC | none | Argus checks the SHA-256 and size and **does not unpack** the .tgz. A local source folder is packed here instead (regular files only; symlinks left out). |
-| 3. Build | guest from profile `argus-fap-build` | **none** | The .tgz goes in as the run's bundle (Limbo's 40 KiB cap). The guest runs `ufbt build` against the SDK baked into its image for the device's API (`/opt/argus-ufbt/f7-88.2`) and prints each `dist/*.fap` as base64 with its SHA-256; the log goes to stderr. |
+| 3. Build | guest from profile `argus-fap-build` | **none** | The .tgz goes in as the run's bundle (up to 1 MiB, the profile's `max_bundle_bytes`). The guest runs `ufbt build` against the SDK baked into its image for the device's API (`/opt/argus-ufbt/f7-88.2`) and prints each `dist/*.fap` as base64 with its SHA-256; the log goes to stderr. |
 | 4. Hand-back | this PC | none | Argus decodes each .fap, checks the SHA-256, stores it as `<sha256>.fap`, reads its manifest and checks it against the device's API with the loader's rule. Only then is it offered for install, which goes through the normal install dialog (never overwrites without asking). |
 
 Both guests are torn down when their run ends, whatever happens. A run's output is capped by
@@ -27,9 +27,9 @@ the exchange would not do anyway (hash, ELF/manifest parse, API check). If Limbo
 runs an outbox, `argus-tools/src/limbo.rs` (`parse_build_output`) is the one place to change.
 
 **Limits that come from Limbo, not Argus:**
-- The bundle is at most 40 KiB (`MAX_BUNDLE` in Limbo's `rust/limbo/src/runs.rs`). A compressed app
-  source above that is refused as a bad request ("the bundle is larger than 40960 bytes"). Most
-  single-app sources fit; apps with many images may not. The limit is Limbo's, not Argus's.
+- The bundle is at most 1 MiB: the build profile's `max_bundle_bytes`, the most Limbo lets a profile take
+  (since 2026-12-01; before, every run had 40 KiB, and apps with many images did not fit). A compressed app source
+  above that is refused before it is sent ("bundle_too_big"). The limit is Limbo's, not Argus's.
 - If Heimdall has contained Sarina, Limbo refuses all agent-socket runs, Argus's included.
 - Two agent runs at a time (Limbo's `maxConcurrent`).
 

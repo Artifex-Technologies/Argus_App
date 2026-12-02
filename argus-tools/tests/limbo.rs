@@ -269,7 +269,7 @@ fn a_source_too_big_for_limbos_bundle_is_refused() {
     std::fs::write(src.join("application.fam"), "App()\n").unwrap();
     // incompressible bytes
     let mut x: u64 = 0x9E3779B97F4A7C15;
-    let noise: Vec<u8> = (0..100_000)
+    let noise: Vec<u8> = (0..(1_100_000))
         .map(|_| {
             x ^= x << 13;
             x ^= x >> 7;

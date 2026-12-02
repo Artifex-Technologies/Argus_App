@@ -17,5 +17,6 @@
   "ssh_identity": "/etc/limbo/keys/argus-build",
   "max_seconds": 900,
   "max_output_bytes": 4194304,
-  "allow_bundle": true
+  "allow_bundle": true,
+  "max_bundle_bytes": 1048576
 }
