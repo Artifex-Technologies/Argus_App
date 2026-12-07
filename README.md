@@ -4,6 +4,7 @@
 
 [![Linux build](https://github.com/Artifex-Technologies/Argus_App/actions/workflows/linux.yml/badge.svg)](https://github.com/Artifex-Technologies/Argus_App/actions/workflows/linux.yml)
 [![argus-tools](https://github.com/Artifex-Technologies/Argus_App/actions/workflows/argus-tools.yml/badge.svg)](https://github.com/Artifex-Technologies/Argus_App/actions/workflows/argus-tools.yml)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
 **An operator console for the [Flipper Zero](https://flipperzero.one/), built for authorized penetration-testing and red-team engagements.**
 
@@ -270,6 +271,6 @@ The (mostly) complete guide is located [here](./.github/ISSUE_TEMPLATE/bug_repor
 | [Daedalus_CAD](https://github.com/Artifex-Technologies/Daedalus_CAD) | 3D modelling and CAD (SketchUp-style) |
 | [Icarus](https://github.com/Artifex-Technologies/Icarus) | vehicle diagnostics and tuning |
 
-## License and attribution
+## Attribution
 
-Argus_App is a fork of [qFlipper](https://github.com/flipperdevices/qFlipper) by Flipper Devices Inc. and is distributed under the **GNU General Public License v3** — see [LICENSE](./LICENSE). Full credit for the base application goes to the qFlipper authors; the Argus additions build on their work under the same license. Flipper Zero and qFlipper are names of Flipper Devices Inc., used here only to say what this project is based on and works with.
+Argus_App is a fork of [qFlipper](https://github.com/flipperdevices/qFlipper) by Flipper Devices Inc. Full credit for the base application goes to the qFlipper authors; the Argus additions build on their work. Flipper Zero and qFlipper are names of Flipper Devices Inc., used here only to say what this project is based on and works with.
