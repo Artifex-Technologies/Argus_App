@@ -115,6 +115,8 @@ pub struct FakeFlipper {
     pub contents: Vec<(String, Vec<u8>)>,
     /// Frames sent after a screen stream starts ([`screen_frame`] 0, 1, ...).
     pub screen_frames: usize,
+    /// What those frames show instead of [`screen_frame`]'s pattern (1024 bytes, see `flipper_rpc::screen`).
+    pub screen: Option<Vec<u8>>,
     /// The storage as clients change it: made from `nodes` and `contents` on the first
     /// request, then kept across sessions (as a device keeps its files across reconnects).
     pub live: RefCell<Option<storage::Storage>>,
@@ -309,6 +311,7 @@ impl FakeFlipper {
             hostile: Vec::new(),
             contents: Vec::new(),
             screen_frames: 1,
+            screen: None,
             live: RefCell::new(None),
             read_only: false,
             streaming: Cell::new(false),
@@ -542,7 +545,8 @@ impl FakeFlipper {
                     _ => {}
                 }
                 for i in 0..self.screen_frames {
-                    broadcast(io, if self.fault == Fault::FrameWithoutData { Vec::new() } else { screen_frame(i) })?;
+                    let shown = || self.screen.clone().unwrap_or_else(|| screen_frame(i));
+                    broadcast(io, if self.fault == Fault::FrameWithoutData { Vec::new() } else { shown() })?;
                 }
                 self.streaming.set(true);
             }

@@ -211,6 +211,15 @@ fn the_capture_library_reads_the_card_and_keeps_tags() {
     h.click(&row);
     idle(&mut h, "the explanation");
     assert!(h.app.tools_state().detail.is_some());
+    // its name beside the list can be read
+    let name = h.widgets().into_iter().find(|w| w.label == garage.name).expect("the capture's name").rect;
+    let img = h.render();
+    let blue = |x: usize, y: usize| img.pixels[y * img.size[0] + x].b();
+    let lit = (name.top() as usize..name.bottom() as usize)
+        .flat_map(|y| (name.left() as usize..name.right() as usize).map(move |x| (x, y)))
+        .filter(|&(x, y)| blue(x, y) > 150)
+        .count();
+    assert!(lit > 50, "{lit} bright pixels");
     h.set_field(1, "back-gate");
     h.click("Add tags");
     idle(&mut h, "the tag");

@@ -887,6 +887,8 @@ now has an explicit id; the console tests click right after the console opens.
   with the keypad, the file manager on the SD card, the end of an operation, recovery mode, the partial-success
   warning, the Developer tab, the tools window, the picker. The rasteriser gives a pixel centre that lies exactly on an
   edge two triangles share a little slack, so rounding does not leave gaps a GPU would not leave.
+- The pictures in `docs/screenshots/` (`tests/screenshots.rs`, a made-up device, drawn at two pixels per point) are taken
+  again with `cargo test --locked -p argus-app --test screenshots -- --ignored` in `argus-tools/`.
 - The fake on a Unix socket, session after session, recording every request as it arrives: the app's reads are the
   C++ helper's (protobuf version, devinfo, `/ext` space, `/ext/Manifest`) and then the stream; the keypad sends
   qFlipper's sequences (press-short-release for a click, press-long-repeat-release for a hold, the keyboard's keys).

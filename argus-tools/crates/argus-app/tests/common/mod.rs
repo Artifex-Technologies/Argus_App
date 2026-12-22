@@ -169,6 +169,9 @@ pub struct Harness {
     pub app: ArgusApp,
     pub ctx: egui::Context,
     pub size: egui::Vec2,
+    /// Pixels per point: 1 for the snapshots; the pictures of `tests/screenshots.rs` are drawn at 2 (set before the
+    /// first frame).
+    pub scale: f32,
     pub time: f64,
     pub dir: PathBuf,
     events: Vec<Event>,
@@ -233,6 +236,7 @@ impl Harness {
             app: ArgusApp::new(cfg),
             ctx,
             size: vec2(argus_app::app::WINDOW[0], argus_app::app::WINDOW[1]),
+            scale: 1.0,
             time: 0.0,
             dir: dir.to_path_buf(),
             events: Vec::new(),
@@ -245,7 +249,7 @@ impl Harness {
 
     /// One frame, 1/60 s after the last.
     pub fn step(&mut self) {
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             predicted_dt: 1.0 / 60.0,
@@ -253,6 +257,7 @@ impl Harness {
             events: std::mem::take(&mut self.events),
             ..Default::default()
         };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.scale);
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(input, |ui| app.ui(ui));
         self.time += 1.0 / 60.0;
@@ -458,8 +463,16 @@ impl Harness {
 
     /// The window as the GPU would draw it.
     pub fn render(&self) -> ColorImage {
-        let prims = self.ctx.tessellate(self.shapes.clone(), 1.0);
-        render(&prims, &self.textures, self.size.x as usize, self.size.y as usize)
+        let mut prims = self.ctx.tessellate(self.shapes.clone(), self.scale);
+        // egui tessellates in points; the picture is in pixels
+        for p in &mut prims {
+            p.clip_rect = p.clip_rect * self.scale;
+            if let egui::epaint::Primitive::Mesh(mesh) = &mut p.primitive {
+                mesh.vertices.iter_mut().for_each(|v| v.pos = (v.pos.to_vec2() * self.scale).to_pos2());
+            }
+        }
+        let size = self.size * self.scale;
+        render(&prims, &self.textures, size.x as usize, size.y as usize)
     }
 
     /// Compares the window with `tests/snapshots/NAME.png`. `ARGUS_UPDATE_SNAPSHOTS=1` writes it instead; a missing
@@ -494,7 +507,7 @@ pub fn socket_device(sock: &Path) -> Found {
 
 // ---------------------------------------------------------------------------- software rendering
 
-/// Draws egui's meshes the way its GPU back ends do (premultiplied alpha, blended in sRGB), onto a black window.
+/// Draws egui's meshes (in pixels) the way its GPU back ends do (premultiplied alpha, blended in sRGB), onto a black window.
 pub fn render(prims: &[egui::ClippedPrimitive], textures: &HashMap<TextureId, ColorImage>, w: usize, h: usize) -> ColorImage {
     let mut px = vec![[0f32, 0.0, 0.0, 1.0]; w * h];
     for p in prims {

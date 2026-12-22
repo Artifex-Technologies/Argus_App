@@ -404,7 +404,7 @@ impl ArgusApp {
                 }
             }
             let Some((c, text)) = self.tools.detail.clone() else { return };
-            ui.label(RichText::new(&c.name).strong());
+            ui.label(RichText::new(&c.name).color(pal.light1));
             egui::ScrollArea::vertical().id_salt("tools-explain").max_height(130.0).auto_shrink([false, false]).show(ui, |ui| {
                 ui.label(RichText::new(text));
             });
