@@ -8,6 +8,10 @@
 
 **An operator console for the [Flipper Zero](https://flipperzero.one/), built for authorized penetration-testing and red-team engagements.**
 
+<p align="center"><img src="docs/screenshots/screen.png" width="860" alt="The Argus window showing a connected Flipper's screen, the main menu of Argus firmware, with a keypad to control it beside it"></p>
+
+The picture shows my port of the desktop app to Rust (`argus-tools/crates/argus-app`, [docs/RUST_PORT.md](docs/RUST_PORT.md)); the downloads below still hold the Qt app until I switch.
+
 Argus_App is a fork of the official [qFlipper](https://github.com/flipperdevices/qFlipper) desktop companion (Qt 6 / C++ / QML, GPLv3). It keeps everything qFlipper does — firmware update/repair, screen streaming, backups — and extends it into a full desktop console for operating the device and analyzing what it captures:
 
 - **Richer device control & live data streams** — talk to the Flipper over its RPC/serial link, not just for updates.

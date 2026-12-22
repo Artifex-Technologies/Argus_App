@@ -224,10 +224,20 @@ pub const DEVICE: Vec2 = vec2(360.0, 156.0);
 /// Where the screen sits in it (DeviceWidget.qml), at one screen pixel per device pixel, as qFlipper.
 pub const SCREEN_AT: Vec2 = vec2(93.0, 26.0);
 
+/// The path's first subpath for `Shape::closed_line`, which draws the closing side itself: the end that meets the start is left
+/// out, since a side of next to no length makes its corner shoot out across the drawing.
+fn outline(d: &str) -> Vec<Pos2> {
+    let mut line = svg_path(d).into_iter().next().unwrap_or_default();
+    while line.len() > 1 && line[0].distance(line[line.len() - 1]) < 0.2 {
+        line.pop();
+    }
+    line
+}
+
 /// Draws the device at `origin` (its top left corner) and returns the screen's rectangle.
 pub fn device(p: &Painter, origin: Pos2, pal: &Palette, screen: Screen, recovery: bool) -> Rect {
     let at = |q: Pos2| origin + vec2(q.x - 2.0, q.y);
-    let first = |d: &str| svg_path(d).into_iter().next().unwrap_or_default().into_iter().map(at).collect::<Vec<Pos2>>();
+    let first = |d: &str| outline(d).into_iter().map(at).collect::<Vec<Pos2>>();
     let line = Stroke::new(1.0, pal.accent);
 
     let body = first(BODY);
@@ -556,6 +566,14 @@ mod tests {
         for d in ARROWS.iter().chain([&INNER, &KEYPAD, &BACK_ARROW]) {
             let first = &svg_path(d)[0];
             assert!(first.len() > 3 && first[0].distance(*first.last().unwrap()) < 0.2, "closed: {d}");
+        }
+    }
+
+    #[test]
+    fn an_outline_does_not_end_where_it_starts() {
+        for d in ARROWS.iter().chain([&BODY, &INNER, &KEYPAD, &BACK_ARROW]) {
+            let line = outline(d);
+            assert!(line.len() > 3 && line[0].distance(*line.last().unwrap()) > 0.2, "{d}");
         }
     }
 }
