@@ -91,12 +91,11 @@ impl Net {
         flipper_updates::repair::fetch(&client, &dir, channel)
     }
 
-    /// The region data for a device not of the development region (the default bands when the server names no
-    /// country).
-    pub fn region(&self) -> Result<Vec<u8>, String> {
+    /// The region data for a device not of the development region. Only the server names a country here: like argus-cli,
+    /// the app never guesses one.
+    pub fn region(&self) -> Result<region::Region, String> {
         let text = self.client()?.get(&flipper_updates::region_url(&self.server), region::MAX_BUNDLE).map_err(|e| e.to_string())?;
-        // no country from the server: the default bands (argus-cli never guesses a country either)
-        region::region_data(&text, b"").map(|d| d.bytes).map_err(|e| e.to_string())
+        region::region_data(&text, b"").map_err(|e| e.to_string())
     }
 
     /// Fetches the legacy update's files on a thread (`LegacyFiles::fetch`).

@@ -201,7 +201,8 @@ sh setup_rules.sh        # from the repo root; choose [I]nstall, then replug the
 From a standalone build, run `build/qFlipper` directly. To get an **Argus** entry in the app menu that runs your build (rebuilds take effect at once, no sudo):
 ```sh
 ln -sfn "$PWD/build/qFlipper"     ~/.local/bin/argus
-ln -sfn "$PWD/build/qFlipper-cli" ~/.local/bin/argus-cli
+(cd argus-tools && cargo build --release --locked -p argus-cli)
+ln -sfn "$PWD/argus-tools/target/release/argus-cli" ~/.local/bin/argus-cli
 install -Dm644 application/assets/icons/Argus-512.png ~/.local/share/icons/hicolor/512x512/apps/argus.png
 cat > ~/.local/share/applications/argus.desktop <<EOF2
 [Desktop Entry]

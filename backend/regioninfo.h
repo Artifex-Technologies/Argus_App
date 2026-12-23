@@ -33,7 +33,7 @@ public:
     int errorCode() const;
 
     const CountryKey &detectedCountry() const;
-    // The country the server saw, or fallback when it named none.
+    // The country the server saw, or fallback when it named none. Empty when neither is one the firmware can hold.
     const CountryKey countryOr(const CountryKey &fallback) const;
     const BandKeyList &defaultBandKeys() const;
     const BandKeyList countryBandKeys(const CountryKey &key) const;

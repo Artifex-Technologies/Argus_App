@@ -12,6 +12,10 @@
 //! and `duty_cycle` (percent) within 0..100, as the firmware keeps them in 8 bits (the C++ app read other
 //! values as 0 or cut them to 8 bits); every name in a list is a string and names a band (an unknown one was an
 //! all-zero band); anything else makes the bundle invalid.
+//!
+//! No region data is made without a country (since 2026-12-22, in both apps): the firmware takes the country from
+//! `/int/.region_data` without looking whether it is there (`applications/services/region/region.c`), crashes and
+//! restarts at every start until the file is deleted from the card.
 
 use std::collections::HashMap;
 
@@ -163,19 +167,21 @@ pub fn parse(text: &[u8]) -> Result<Bundle, Error> {
     }
 }
 
+/// A country the firmware can hold: it keeps three bytes of it (`FuriHalRegion::country_code`), cuts a longer one and
+/// gives them out as text.
+fn is_country(code: &[u8]) -> bool {
+    (1..=3).contains(&code.len()) && code.iter().all(u8::is_ascii_alphanumeric)
+}
+
 impl RegionInfo {
     /// The country the server saw, if it named one.
     pub fn detected_country(&self) -> &[u8] {
         &self.country
     }
 
-    /// `RegionInfo::countryOr`: the server's country, or `fallback` when it named none.
-    pub fn country_or(&self, fallback: &[u8]) -> Vec<u8> {
-        if self.country.is_empty() {
-            fallback.to_vec()
-        } else {
-            self.country.clone()
-        }
+    /// `RegionInfo::countryOr`: the server's country, else `fallback`; `None` when neither is one.
+    pub fn country_or<'a>(&'a self, fallback: &'a [u8]) -> Option<&'a [u8]> {
+        [self.detected_country(), fallback].into_iter().find(|c| is_country(c))
     }
 
     /// `countryBandKeys`: the country's band names, or the default ones.
@@ -189,9 +195,8 @@ impl RegionInfo {
     }
 }
 
-/// `RegionData::encode`: the `PB_Region` message the firmware reads from `/int/.region_data` (no
-/// `country_code` when it is empty, as the C++ app sends none).
-pub fn encode(country: &[u8], bands: &[Band]) -> Vec<u8> {
+/// `RegionData::encode`: the `PB_Region` message the firmware reads from `/int/.region_data`.
+fn encode(country: &[u8], bands: &[Band]) -> Vec<u8> {
     pb::Region {
         country_code: country.to_vec(),
         bands: bands
@@ -202,9 +207,7 @@ pub fn encode(country: &[u8], bands: &[Band]) -> Vec<u8> {
     .encode_to_vec()
 }
 
-/// What `generateRegionData` makes of a bundle: the country used, its bands and the bytes for
-/// `/int/.region_data` (`flipper_rpc::assets::REGION_DATA_PATH`). `fallback_country` stands in when the server named none (the C++ app takes the
-/// system locale's territory there; argus-cli takes `--country`, or none: the default bands).
+/// The country used, its bands and the bytes for `/int/.region_data` (`flipper_rpc::assets::REGION_DATA_PATH`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegionData {
     pub country: Vec<u8>,
@@ -212,15 +215,26 @@ pub struct RegionData {
     pub bytes: Vec<u8>,
 }
 
-pub fn region_data(bundle_text: &[u8], fallback_country: &[u8]) -> Result<RegionData, Error> {
+/// What a valid bundle gives a device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Region {
+    Data(RegionData),
+    /// Nobody named a country, so there are no bytes to write (see the module text).
+    NoCountry,
+}
+
+/// What `generateRegionData` makes of a bundle. `fallback_country` stands in when the server named none (the C++ app
+/// takes the system locale's territory there, argus-cli `--country`).
+pub fn region_data(bundle_text: &[u8], fallback_country: &[u8]) -> Result<Region, Error> {
     match parse(bundle_text)? {
         Bundle::ServerError { code, text } => Err(Error(format!("the region server says: {text} (code {code})"))),
-        Bundle::Success(info) => {
-            let country = info.country_or(fallback_country);
-            let bands = info.bands_for(&country);
-            let bytes = encode(&country, &bands);
-            Ok(RegionData { country, bands, bytes })
-        }
+        Bundle::Success(info) => Ok(match info.country_or(fallback_country) {
+            Some(country) => {
+                let bands = info.bands_for(country);
+                Region::Data(RegionData { country: country.to_vec(), bytes: encode(country, &bands), bands })
+            }
+            None => Region::NoCountry,
+        }),
     }
 }
 
@@ -230,18 +244,30 @@ mod tests {
 
     const BUNDLE: &str = r#"{"success":{"bands":{"R1":{"start":433050000,"end":434790000,"max_power":10,"duty_cycle":50},"R2":{"start":868150000,"end":868550000,"max_power":12,"duty_cycle":50},"R3":{"start":304100000,"end":321950000,"max_power":-3,"duty_cycle":100}},"countries":{"DE":["R1","R2"],"US":["R3"]},"country":null,"default":["R1"]}}"#;
 
+    /// The region data of [`BUNDLE`] when the server says `country` (JSON).
+    fn with_country(country: &str, fallback: &[u8]) -> Region {
+        region_data(BUNDLE.replace(r#""country":null"#, &format!(r#""country":{country}"#)).as_bytes(), fallback).unwrap()
+    }
+
     #[test]
     fn picks_the_bands() {
-        let d = region_data(BUNDLE.as_bytes(), b"DE").unwrap();
-        assert_eq!(d.country, b"DE");
-        assert_eq!(d.bands.len(), 2);
-        let d = region_data(BUNDLE.as_bytes(), b"").unwrap();
-        assert_eq!(d.bands, vec![Band { start: 433050000, end: 434790000, power_limit: 10, duty_cycle: 50 }]);
-        // no country_code field at all
-        assert_eq!(d.bytes[0], 0x12);
-        let us = BUNDLE.replace(r#""country":null"#, r#""country":"US""#);
-        let d = region_data(us.as_bytes(), b"DE").unwrap();
+        let Region::Data(d) = with_country("null", b"DE") else { panic!("a country is known") };
+        assert_eq!((d.country.as_slice(), d.bands.len(), &d.bytes[..4]), (&b"DE"[..], 2, &b"\x0a\x02DE"[..]));
+        let Region::Data(d) = with_country(r#""US""#, b"DE") else { panic!("a country is known") };
         assert_eq!((d.country.as_slice(), d.bands[0].power_limit), (&b"US"[..], -3));
+    }
+
+    #[test]
+    fn no_region_data_without_a_country_the_firmware_can_hold() {
+        assert_eq!(with_country("null", b""), Region::NoCountry);
+        for none in ["", "GERMANY", "D-", "é", "D\0"] {
+            let said = format!("\"{}\"", none.replace('\0', "\\u0000"));
+            assert_eq!(with_country(&said, none.as_bytes()), Region::NoCountry, "{none:?}");
+            assert!(matches!(with_country(&said, b"DE"), Region::Data(d) if d.country == b"DE"), "{none:?}");
+        }
+        // three characters fit; no country of the bundle, so its default bands
+        let Region::Data(d) = with_country(r#""419""#, b"") else { panic!("it fits") };
+        assert_eq!((d.bands.len(), &d.bytes[..5]), (1, &b"\x0a\x03419"[..]));
     }
 
     #[test]

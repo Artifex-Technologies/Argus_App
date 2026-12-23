@@ -19,12 +19,13 @@ use flipper_dfu::wb55::{OptionBytesFile, Wb55};
 use flipper_dfu::{dfuse, wb55};
 
 use flipper_rpc::assets::{self, Bundle};
+use flipper_rpc::restore::BackupArchive;
 use flipper_rpc::session::{RpcError, Session};
 
-use flipper_updates::region::RegionData;
+use flipper_updates::region::Region;
 
-use super::updates::{client, fetch_region_data, get_directory, region_json, server};
-use super::{fail, open, print, Cmd, GONE_WAIT};
+use super::updates::{client, fetch_region_data, get_directory, no_country_json, region_json, server};
+use super::{fail, left_out, open, print, Cmd, GONE_WAIT};
 
 /// A failure on the firmware side: the device's, or fetching the region data.
 struct Failure {
@@ -101,14 +102,16 @@ const USAGE: &str = "argus-cli --dfu-socket PATH recovery COMMAND (the DFU bootl
                            data (the development region needs none; for any other the region
                            bundle is fetched from --update-server before the resources (for
                            legacy-update before the backup), and its bands for the country the server saw,
-                           else --country, else the default ones, go to /int/.region_data),
+                           else --country, go to /int/.region_data; when neither names one, none
+                           are written and \"region_data\" says what the Flipper does then),
                            and a restart
 
   --dfu-socket PATH        a Unix socket to a DFU bootloader (tests use the fake); USB
                            recovery is not built into argus-cli
   --port DEVICE            the Flipper's serial port once its firmware runs (never guessed)
   --update-server URL      where the region bundle comes from (default Flipper's; https only)
-  --country CC             the country for the region data when the server names none
+  --country CC             the country for the region data when the server names none: two
+                           letters, such as DE or US
 
   Exit status: 0 done; 1 failed; 2 usage, or not confirmed with --yes; 3 repaired, but the radio
   (wireless) stack was not installed (\"ok\": false, \"partial\": true, the reason in \"error\")";
@@ -534,35 +537,50 @@ fn read_bundle(path: &Path) -> Result<Bundle, String> {
 
 /// The steps on the firmware: waits (at most 30 s, as for the bootloader) until the Flipper answers on
 /// `--port`, reads its region, makes its region data (unless `region` brings it, or it is the development
-/// region) before anything changes, installs the resources and the region data, and restarts it.
-fn finish(
-    cmd: &Cmd,
-    bundle: &Bundle,
-    restore: Option<&flipper_rpc::restore::BackupArchive>,
-    region: Option<RegionData>,
-) -> Result<Value, Failure> {
+/// region) before anything changes, installs the resources and the region data, and restarts it. Without a country
+/// the rest is done all the same.
+fn finish(cmd: &Cmd, bundle: &Bundle, restore: Option<&BackupArchive>, region: Option<Region>) -> Result<Value, Failure> {
     let mut s = firmware_session(cmd)?;
     let builtin = read_region(&mut s)?;
     let region = match (builtin, region) {
         (0, _) => None,
-        (_, Some(d)) => Some(d),
+        (_, Some(r)) => Some(r),
         (_, None) => Some(fetch_region_data(cmd)?),
     };
-    let (r, restored) = s.finish_install(bundle, builtin, region.as_ref().map(|d| d.bytes.as_slice()), restore)?;
+    let bytes = match &region {
+        Some(Region::Data(d)) => Some(d.bytes.as_slice()),
+        _ => None,
+    };
+    let (r, restored) = s.finish_install(bundle, bytes, restore)?;
     let gone = s.wait_until_gone(GONE_WAIT);
     let region_data = match &region {
         None => json!("not needed (development region)"),
-        Some(d) => {
+        Some(Region::Data(d)) => {
             let mut v = region_json(d);
             v["path"] = json!(assets::REGION_DATA_PATH);
+            v["written"] = json!(true);
             v
+        }
+        Some(Region::NoCountry) => {
+            let now = if restore.is_some_and(BackupArchive::has_region_data) {
+                "the Flipper has the region data of the backup".to_string()
+            } else {
+                format!("unless the Flipper still has some from before, {}", assets::without_region_data(builtin))
+            };
+            no_country_json(&format!(
+                "no region data was written: {now}. To name a country (CC: two letters, such as DE or US): argus-cli --country CC \
+                 region FILE, argus-cli --port DEVICE push FILE {} --yes, then restart the Flipper",
+                assets::REGION_DATA_PATH
+            ))
         }
     };
     Ok(json!({
         "region": builtin, "region_data": region_data,
         "assets": {"card": r.card, "device_manifest": r.device_manifest, "removed": r.removed, "dirs_made": r.dirs_made,
                    "files_written": r.files_written, "bytes": r.bytes},
-        "restored": restored.map(|x| json!({"files": x.files, "bytes": x.bytes, "dirs_made": x.dirs_made, "dirs_kept": x.dirs_kept})),
+        "restored": restored.zip(restore).map(|(x, a)| json!({
+            "files": x.files, "bytes": x.bytes, "dirs_made": x.dirs_made, "dirs_kept": x.dirs_kept, "left_out": left_out(a),
+        })),
         "restarted": true, "gone": gone,
     }))
 }

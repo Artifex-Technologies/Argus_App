@@ -501,6 +501,16 @@ impl Harness {
     }
 }
 
+/// The line of `/int/.region_data` in a fake's dump, if it holds one.
+pub fn region_line(dump: &str) -> Option<&str> {
+    dump.lines().find(|l| l.starts_with("f /int/.region_data "))
+}
+
+/// That line for these bytes.
+pub fn region_with(data: &[u8]) -> Option<String> {
+    region_line(&FakeFlipper::standard().with_region_file(data).dump()).map(String::from)
+}
+
 pub fn socket_device(sock: &Path) -> Found {
     Found { kind: Kind::Socket(sock.to_path_buf()) }
 }

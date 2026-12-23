@@ -20,7 +20,7 @@ use argus_app::net::Net;
 use common::*;
 use flipper_fake::dfu::{self, FakeDfu, Faults};
 use flipper_fake::update_server::{TestCa, UpdateServer};
-use flipper_fake::FakeFlipper;
+use flipper_fake::{FakeFlipper, REGION_FILE, REGION_FILE_WITHOUT_COUNTRY};
 
 struct Bootloader {
     sock: PathBuf,
@@ -226,13 +226,47 @@ fn lives(name: &str, faults: Faults, firmware: FakeFlipper, net: Option<Net>) ->
 }
 
 fn region_1() -> FakeFlipper {
-    let mut device = FakeFlipper::standard();
-    for (k, v) in device.devinfo.iter_mut() {
-        if k == "hardware.region.builtin" {
-            *v = "1".into();
-        }
+    FakeFlipper::standard().with_region(1)
+}
+
+/// The update server of `NAME-srv` names no country from now on (`h` runs in `NAME`).
+fn no_country(h: &Harness) {
+    let srv = format!("{}-srv", h.dir.file_name().unwrap().to_str().unwrap());
+    std::fs::write(h.dir.with_file_name(srv).join("server/bundle"), flipper_fake::firmware::region_bundle(None)).unwrap();
+}
+
+/// The warning at the end, shown whole, with CONTINUE whole below it in the card (which ends 13 above the footer).
+fn warning(h: &mut Harness) -> String {
+    h.wait("the end", |h| matches!(h.app.stage(), Stage::Finished { .. } | Stage::Error { .. }));
+    let Stage::Finished { warning: Some(w) } = h.app.stage().clone() else { panic!("{:?}", h.app.stage()) };
+    h.settle();
+    let text = h.widgets().into_iter().find(|x| x.label == w).unwrap_or_else(|| panic!("not on screen: {w}")).rect;
+    let [button, footer] = ["CONTINUE", "LOGS"].map(|l| h.find(l).expect(l).rect);
+    assert!(text.max.y <= button.min.y && button.max.y + 13.0 < footer.min.y, "{text:?}, {button:?}, {footer:?}: {w}");
+    w
+}
+
+#[test]
+fn a_repair_without_a_country_ends_without_region_data_and_says_what_that_means() {
+    for (name, region, means) in [
+        ("rec-nc1", 1, "the bands built in for Europe and Russia"),
+        ("rec-nc4", 4, "its Sub-GHz app does not open and it sends on no frequency"),
+    ] {
+        let dir = tempdir(&format!("{name}-srv"));
+        let (_server, net) = update_server(&dir, false);
+        let (mut h, boot, fake) = lives(name, running(), FakeFlipper::standard().with_region(region), Some(net));
+        no_country(&h);
+        h.click("REPAIR");
+        h.click("Repair");
+        let w = warning(&mut h);
+        assert!(w.contains("named no country") && w.contains(means) && w.contains("argus-cli --country CC"), "{w}");
+        assert!(boot.finish().booted_firmware, "the repair is done");
+        let changes = changes(&fake);
+        assert!(changes.iter().any(|c| c.contains("StorageWriteRequest /ext/Readme.txt")), "{changes:?}");
+        assert!(changes.last().is_some_and(|c| c.contains("SystemRebootRequest")), "{changes:?}");
+        fake.wait_ended(1);
+        assert_eq!(region_line(&fake.last_dump().unwrap()), None);
     }
-    device
 }
 
 #[test]
@@ -483,6 +517,48 @@ fn a_legacy_update_without_its_wireless_stack_is_a_partial_success() {
     assert!(h.shows_text("the wireless stack 1.17.3 goes on (the device's: 1.9.3)"));
     assert!(boot.finish().booted_firmware);
     assert!(changes(&fake).last().is_some_and(|c| c.starts_with("SystemRebootRequest mode 0")));
+}
+
+/// A legacy update with this device while the server names no country: the warning at the end, the fake's changes and
+/// its files.
+fn legacy_without_a_country(name: &str, faults: Faults, device: FakeFlipper) -> (String, Vec<String>, String, Harness) {
+    let (mut h, boot, fake, _server) = legacy(name, faults, device);
+    no_country(&h);
+    h.click("INSTALL");
+    h.click("Update");
+    let w = warning(&mut h);
+    assert!(boot.finish().booted_firmware, "the update is done");
+    fake.wait_ended(2);
+    let changes = changes(&fake);
+    assert!(changes.iter().any(|c| c.starts_with("StorageWriteRequest /int/sub/deep.txt")), "/int restored: {changes:?}");
+    assert!(changes.last().is_some_and(|c| c.starts_with("SystemRebootRequest mode 0")), "{changes:?}");
+    (w, changes, fake.last_dump().unwrap(), h)
+}
+
+#[test]
+fn a_legacy_update_without_a_country_brings_back_only_a_good_region_file() {
+    let writes = |changes: &[String]| changes.iter().filter(|c| c.contains("StorageWriteRequest /int/.region_data")).count();
+    // the backup's good one is what the device has
+    let (w, changes, dump, _) = legacy_without_a_country("leg-nc1", running(), no_card(17).with_old_region_data());
+    assert!(w.contains("named no country") && w.contains("has the region data of the backup"), "{w}");
+    assert_eq!((writes(&changes), region_line(&dump)), (1, region_with(REGION_FILE).as_deref()));
+    // one without a country stays out and is named
+    let device = no_card(17).with_region_file(REGION_FILE_WITHOUT_COUNTRY);
+    let (w, changes, _, mut h) = legacy_without_a_country("leg-nc2", running(), device);
+    assert!(w.contains("the backup's names no country either") && w.contains("the bands built in for Europe and Russia"), "{w}");
+    assert_eq!(writes(&changes), 0, "{changes:?}");
+    h.click("LOGS");
+    h.settle();
+    assert!(h.shows_text("/int/.region_data of the backup was left out"));
+}
+
+/// Two things to say at once, here with the longest texts: neither hides the other, nor CONTINUE.
+#[test]
+fn a_legacy_update_without_wireless_stack_and_country_says_both() {
+    let refused = Faults { fail_write_at: Some(0x080D_4000), ..running() };
+    let (w, _, dump, _) = legacy_without_a_country("leg-both", refused, no_card(9).with_region(4));
+    assert!(w.contains("the radio stack was not installed: ") && w.contains("named no country"), "{w}");
+    assert_eq!(region_line(&dump), None);
 }
 
 #[test]

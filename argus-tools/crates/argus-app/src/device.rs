@@ -17,11 +17,14 @@ use std::time::{Duration, Instant};
 
 use argus_api::bridge::Bridge;
 use argus_api::device::{Note, PullRequest};
+use flipper_rpc::assets;
 use flipper_rpc::ops::{Entry, InfoSource};
 use flipper_rpc::proto::pb_gui::{InputKey, InputType};
+use flipper_rpc::restore::BackupArchive;
 use flipper_rpc::screen::Frame;
 use flipper_rpc::transport::{SerialTransport, Transport};
 use flipper_rpc::{RpcError, Session};
+use flipper_updates::region::Region;
 
 use crate::discovery::{Found, Kind};
 
@@ -79,7 +82,7 @@ impl DeviceInfo {
         d.fork = d.get("firmware.origin.fork");
         d.hardware =
             format!("{}.f{}b{}c{}", d.get("hardware.ver"), d.get("hardware.target"), d.get("hardware.body"), d.get("hardware.connect"));
-        d.region = flipper_rpc::assets::builtin_region(&d.pairs).or_else(|| d.get("hardware.region").parse().ok()).unwrap_or(0);
+        d.region = assets::builtin_region(&d.pairs).or_else(|| d.get("hardware.region").parse().ok()).unwrap_or(0);
         if d.get("radio.alive") == "true" {
             d.radio_version = format!("{}.{}.{}", d.get("radio.stack.major"), d.get("radio.stack.minor"), d.get("radio.stack.sub"));
             d.stack_type = d.get("radio.stack.type").parse().unwrap_or(0);
@@ -163,7 +166,7 @@ impl Op {
 pub struct UpdateJob {
     pub package: flipper_rpc::update::UpdatePackage,
     /// `None`: the device is of the development region and needs none.
-    pub region: Option<Result<Vec<u8>, String>>,
+    pub region: Option<Result<Region, String>>,
 }
 
 /// The steps on the firmware side after a repair (the C++ `FullRepairOperation`'s last steps, `argus-cli recovery
@@ -461,7 +464,24 @@ fn run(found: Found, timeout: Duration, rx: Receiver<Cmd>, tx: Sender<Event>, br
 }
 
 fn done(op: Op, r: Result<String, String>) -> Option<Event> {
-    Some(Event::Done { op, result: r.map(|summary| Outcome { summary, warning: None }) })
+    done_with(op, r, None)
+}
+
+fn done_with(op: Op, r: Result<String, String>, warning: Option<String>) -> Option<Event> {
+    Some(Event::Done { op, result: r.map(|summary| Outcome { summary, warning }) })
+}
+
+/// The warning when nobody named a country and no region data was written: `so` says what the device has now.
+fn no_country(so: &str) -> String {
+    format!(
+        "The update server named no country, so {so}. To name one: argus-cli --country CC region .region_data (CC: two letters, \
+         such as DE), then upload that file to Internal Flash (type its path: Browse hides it) and restart the device."
+    )
+}
+
+/// What a restore leaves out of this backup, and why.
+fn left_out(archive: &BackupArchive) -> Option<String> {
+    (!archive.left_out.is_empty()).then(|| format!("{} of the backup was left out: {}", archive.left_out.join(", "), assets::NO_COUNTRY))
 }
 
 /// Runs one command; returns the event to send and, when the device leaves after it, why.
@@ -523,7 +543,7 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
                     let rebooted = s.system_reboot(flipper_rpc::write::RebootMode::Os);
                     let summary = format!("Restored {} file(s), {} bytes", r.files, r.bytes);
                     match rebooted {
-                        Ok(()) => (done(Op::Restore, Ok(summary)), Some("the device restarts".into())),
+                        Ok(()) => (done_with(Op::Restore, Ok(summary), left_out(&archive)), Some("the device restarts".into())),
                         Err(e) => (done(Op::Restore, Err(format!("{summary}, but the restart failed: {e}"))), None),
                     }
                 }
@@ -537,10 +557,12 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
         Cmd::Update(job) => {
             // as the C++ FullUpdateOperation: the region data first; a failure there is reported and the update goes on
             let mut notes = Vec::new();
+            let mut warning = None;
             match &job.region {
                 None => {}
-                Some(Ok(bytes)) => {
-                    if let Err(e) = s.storage_write(flipper_rpc::assets::REGION_DATA_PATH, bytes) {
+                Some(Ok(Region::NoCountry)) => warning = Some(no_country("the device keeps the region data it has")),
+                Some(Ok(Region::Data(d))) => {
+                    if let Err(e) = s.storage_write(assets::REGION_DATA_PATH, &d.bytes) {
                         if !matches!(e, RpcError::Device(_)) {
                             return (done(Op::Update, Err(e.to_string())), None);
                         }
@@ -559,7 +581,7 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
                         summary.push_str("; ");
                         summary.push_str(&n);
                     }
-                    (done(Op::Update, Ok(summary)), Some("the device restarts into its updater".into()))
+                    (done_with(Op::Update, Ok(summary), warning), Some("the device restarts into its updater".into()))
                 }
                 Err(e) => (done(Op::Update, Err(e.to_string())), None),
             }
@@ -569,23 +591,42 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
             let after = if op == Op::Repair { "after the repair" } else { "after the update" };
             let region_data = match (region, finish.region_data) {
                 (0, _) => None,
-                (_, Some(d)) => Some(d),
+                (_, Some(r)) => Some(r),
                 (_, None) => match net.region() {
-                    Ok(d) => Some(d),
+                    Ok(r) => Some(r),
                     Err(e) => return (done(op, Err(format!("{after}, the region data: {e}; nothing was changed on the firmware"))), None),
                 },
             };
-            match s.finish_install(&finish.bundle, region, region_data.as_deref(), finish.restore.as_ref()) {
+            let restore = finish.restore.as_ref();
+            let (bytes, warning) = match &region_data {
+                None => (None, None),
+                Some(Region::Data(d)) => (Some(d.bytes.as_slice()), None),
+                // the job is done all the same
+                Some(Region::NoCountry) if restore.is_some_and(BackupArchive::has_region_data) => {
+                    (None, Some(no_country("the device has the region data of the backup")))
+                }
+                Some(Region::NoCountry) => {
+                    let without = assets::without_region_data(region);
+                    let so = if restore.and_then(left_out).is_some() {
+                        format!("no region data was written (the backup's names no country either): unless the device still has some, {without}")
+                    } else {
+                        format!("no region data was written: unless the device still has some from before, {without}")
+                    };
+                    (None, Some(no_country(&so)))
+                }
+            };
+            match s.finish_install(&finish.bundle, bytes, restore) {
                 Ok((r, restored)) => {
                     let summary = format!(
-                        "On the firmware: {} file(s) of the resources written ({} bytes, {} removed){}{}, then a restart",
+                        "On the firmware: {} file(s) of the resources written ({} bytes, {} removed){}{}, then a restart{}",
                         r.files_written,
                         r.bytes,
                         r.removed,
                         restored.map(|x| format!(", /int restored ({} file(s))", x.files)).unwrap_or_default(),
-                        if region_data.is_some() { ", the region data written" } else { "" }
+                        if bytes.is_some() { ", the region data written" } else { "" },
+                        restore.and_then(left_out).map(|l| format!("; {l}")).unwrap_or_default()
                     );
-                    (done(op, Ok(summary)), Some("the device restarts".into()))
+                    (done_with(op, Ok(summary), warning), Some("the device restarts".into()))
                 }
                 Err(e) => (done(op, Err(format!("{after}, on the firmware: {e}"))), None),
             }

@@ -324,13 +324,17 @@ check "region: both wrote the region data" \
 check "region: Rust used DE's bands" "$(grep -q '"country":"DE"' "$out/region-rs/stdout.txt"; echo $?)"
 
 # The server names no country: the C++ app takes its locale's territory (none in the C locale), argus-cli --country
-# (none given): both write the default bands, without a country code.
+# (none given): both end the repair and write no region data (both wrote the default bands without a country, on which
+# the firmware crashes at every start).
 fw=$out/firmware-nocountry upd=$upd_nocountry ca=$out/srv_nocountry.pem cpp_locale=C.UTF-8
 run region-nocountry cpp --fus running --region 1
 run region-nocountry rs --fus running --region 1
 fw=$out/firmware upd=$upd_main ca=$out/srv_main.pem cpp_locale=
 compare region-nocountry 0
-check "region-nocountry: Rust used the default bands" "$(grep -q '"country":""' "$out/region-nocountry-rs/stdout.txt"; echo $?)"
+check "region-nocountry: neither wrote region data, both say why" \
+    "$(! grep -q '/int/.region_data' "$out/region-nocountry-cpp/dump.txt" "$out/region-nocountry-rs/dump.txt" &&
+       grep -q 'Neither the server nor the system locale names a country' "$out/region-nocountry-cpp/stderr.txt" "$out/region-nocountry-cpp/stdout.txt" &&
+       grep -q '"code":"no_country"' "$out/region-nocountry-rs/stdout.txt"; echo $?)"
 
 # The legacy update of a region-1 Flipper: /int is restored, then the region data written, in both.
 legacy=plain

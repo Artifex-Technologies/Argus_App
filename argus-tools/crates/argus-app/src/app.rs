@@ -739,7 +739,10 @@ impl ArgusApp {
                 // the end of a repair's or legacy update's steps on the firmware: the bootloader part's warning stays
                 if self.pending.as_ref().is_some_and(|p| p.op == op) {
                     let p = self.pending.take().expect("checked");
-                    result = result.map(|o| device::Outcome { warning: p.warning.or(o.warning), ..o });
+                    result = result.map(|o| {
+                        let both: Vec<String> = p.warning.into_iter().chain(o.warning).collect();
+                        device::Outcome { warning: (!both.is_empty()).then(|| both.join("\n")), ..o }
+                    });
                 }
                 // the first part on the firmware failed: nothing goes on in the bootloader
                 if result.is_err() && self.to_boot.as_ref().is_some_and(|t| t.op == op) {
@@ -751,6 +754,9 @@ impl ArgusApp {
                 match (&result, op.is_big()) {
                     (Ok(o), true) => {
                         self.logline(o.summary.clone());
+                        if let Some(w) = &o.warning {
+                            self.logline(w.clone());
+                        }
                         self.stage = Stage::Finished { warning: o.warning.clone() };
                     }
                     (Err(e), true) => {
@@ -2005,13 +2011,16 @@ impl ArgusApp {
         let Stage::Finished { warning } = self.stage.clone() else { return };
         let (title, colour) = if warning.is_some() { ("Done, with a warning", pal.red) } else { ("Success!", pal.accent) };
         label_at(ui, pos2(card.center().x, card.top() + 19.0), Align2::CENTER_TOP, title, fonts::sporty(fonts::TITLE), colour);
+        let mut below = card.top() + 300.0;
         if let Some(w) = &warning {
-            let r = Rect::from_center_size(pos2(card.center().x, card.top() + 262.0), vec2(640.0, 36.0));
-            ui.scope_builder(UiBuilder::new().id(Id::new(("scope", 6))).max_rect(r), |ui| {
+            let r = Rect::from_center_size(pos2(card.center().x, card.top() + 262.0), vec2(780.0, 36.0));
+            let shown = ui.scope_builder(UiBuilder::new().id(Id::new(("scope", 6))).max_rect(r), |ui| {
                 paragraph(ui, w, w.len() <= 60, pal.red, r.width());
             });
+            // a long one moves CONTINUE down, never out of the card
+            below = below.max(shown.response.rect.bottom() + 8.0).min(card.bottom() - 60.0);
         }
-        let b = Rect::from_min_size(pos2((card.center().x - 140.0).round(), card.top() + 300.0), vec2(280.0, 56.0));
+        let b = Rect::from_min_size(pos2((card.center().x - 140.0).round(), below), vec2(280.0, 56.0));
         if ui.put(b, QButton::main("CONTINUE", Kind::Normal, pal)).clicked() {
             self.finish();
         }

@@ -8,11 +8,14 @@
 //! - Paths are checked before anything is sent ([`check_path`], plus ASCII only: the firmware
 //!   refuses other names for writes, folders and new names, so refusing here keeps a
 //!   half-done multi-file job from starting).
+//! - No region file without a country is written: the firmware crashes on it at every start
+//!   ([`NO_COUNTRY`](crate::assets::NO_COUNTRY)).
 //! - A file write sends its chunks up to each status ping and waits for that ping's answer
 //!   before going on (the C++ app writes the whole file at once and reads the answers as they
 //!   come; the frames on the wire are the same). That bounds what is in flight, so a device that
 //!   fails early is not sent the rest of a large file.
 
+use crate::assets::{check_region_data, is_region_file};
 use crate::ops::check_path;
 use crate::proto::pb::main::Content;
 use crate::proto::{pb_storage, pb_system};
@@ -27,6 +30,8 @@ const PING_FROM: usize = CHUNK * 100;
 const PING_CAP: usize = 1000;
 /// The largest file one write sends (the firmware's own storage is far smaller than this).
 pub const MAX_WRITE: usize = 256 << 20;
+/// The largest file looked into before it is renamed to the region file, which has a few dozen bytes.
+const MAX_REGION_DATA: u64 = 64 << 10;
 
 pub use crate::proto::pb_system::reboot_request::RebootMode;
 
@@ -91,10 +96,16 @@ impl<T: Transport> Session<T> {
         self.request(Content::StorageDeleteRequest(pb_storage::DeleteRequest { path: path.to_string(), recursive }), empty_answer("remove"))
     }
 
-    /// `PB_Storage.RenameRequest`.
+    /// `PB_Storage.RenameRequest`. A file that would become the region file is read before
+    /// ([`NO_COUNTRY`](crate::assets::NO_COUNTRY)).
     pub fn storage_rename(&mut self, old: &str, new: &str) -> Result<(), RpcError> {
         check_path(old)?;
         check_write_path(new)?;
+        if is_region_file(new) {
+            let mut data = Vec::new();
+            self.storage_read(old, &mut data, MAX_REGION_DATA)?;
+            check_region_data(new, &data)?;
+        }
         let req = pb_storage::RenameRequest { old_path: old.to_string(), new_path: new.to_string() };
         self.request(Content::StorageRenameRequest(req), empty_answer("rename"))
     }
@@ -105,6 +116,7 @@ impl<T: Transport> Session<T> {
         if data.len() > MAX_WRITE {
             return Err(RpcError::Invalid(format!("{path}: {} bytes is more than the {MAX_WRITE} one write sends", data.len())));
         }
+        check_region_data(path, data)?;
         let id = self.new_id()?;
         let mut segment = Vec::new();
         for frame in write_frames(path, data) {

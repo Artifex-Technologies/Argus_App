@@ -95,6 +95,12 @@ impl Node {
     }
 }
 
+/// A region file (`/int/.region_data`) with made-up values: the country "XX" and one band.
+pub const REGION_FILE: &[u8] = b"\x0a\x02XX\x12\x08\x08\x01\x10\x02\x18\x03\x20\x04";
+/// The same without its country, as Argus wrote one before 2026-12-22 when nobody named a country: the firmware crashes
+/// on it at every start.
+pub const REGION_FILE_WITHOUT_COUNTRY: &[u8] = b"\x12\x08\x08\x01\x10\x02\x18\x03\x20\x04";
+
 /// The device clock the fake reports: 2026-11-09 12:34:56, a Monday.
 pub const FAKE_DATETIME: (u32, u32, u32, u32, u32, u32, u32) = (2026, 11, 9, 12, 34, 56, 1);
 
@@ -229,12 +235,26 @@ impl FakeFlipper {
         self
     }
 
-    /// [`FakeFlipper::standard`] with an older `/int/.region_data` (made-up bytes, as a backup of `/int` would hold
+    /// [`FakeFlipper::standard`] with an older `/int/.region_data` ([`REGION_FILE`], as a backup of `/int` would hold
     /// it): a legacy update must leave the fresh region data in its place, not this.
-    pub fn with_old_region_data(mut self) -> FakeFlipper {
-        let old = b"\x0a\x02XX\x12\x0a\x08\x01\x10\x02\x18\x03\x20\x04".to_vec();
-        self.nodes.push(Node { path: "/int/.region_data".into(), dir: false, size: old.len() as u32 });
-        self.contents.push(("/int/.region_data".into(), old));
+    pub fn with_old_region_data(self) -> FakeFlipper {
+        self.with_region_file(REGION_FILE)
+    }
+
+    /// The device with these bytes as its `/int/.region_data`.
+    pub fn with_region_file(mut self, data: &[u8]) -> FakeFlipper {
+        self.nodes.push(Node { path: "/int/.region_data".into(), dir: false, size: data.len() as u32 });
+        self.contents.push(("/int/.region_data".into(), data.to_vec()));
+        self
+    }
+
+    /// The device with this built-in region (0: the development region).
+    pub fn with_region(mut self, region: u8) -> FakeFlipper {
+        for (k, v) in self.devinfo.iter_mut() {
+            if k == "hardware.region.builtin" {
+                *v = region.to_string();
+            }
+        }
         self
     }
 
@@ -788,9 +808,11 @@ pub mod pty {
                             return Ok(0);
                         }
                     }
-                    // The client closed the port: the master reports EIO, or serialport reports the
-                    // hang-up its poll saw as BrokenPipe.
-                    Err(e) if e.raw_os_error() == Some(5) || e.kind() == io::ErrorKind::BrokenPipe => return Ok(0),
+                    // The client closed the port: the master reports EIO, or serialport reports the hang-up its
+                    // poll saw as BrokenPipe. What the client sent just before is read all the same.
+                    Err(e) if e.raw_os_error() == Some(5) || e.kind() == io::ErrorKind::BrokenPipe => {
+                        return Ok(nix::unistd::read(self.port.as_raw_fd(), buf).unwrap_or(0));
+                    }
                     Err(e) => return Err(e),
                 }
             }

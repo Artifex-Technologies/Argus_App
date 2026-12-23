@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use flipper_fake::FakeFlipper;
+use flipper_fake::{FakeFlipper, REGION_FILE, REGION_FILE_WITHOUT_COUNTRY};
 
 fn files(name: &str) -> (Harness, Fake) {
     let dir = tempdir(name);
@@ -142,6 +142,30 @@ fn upload_needs_its_dialog() {
     fake.wait_ended(1);
     let dump = fake.last_dump().unwrap();
     assert!(dump.lines().any(|l| l.starts_with("f /ext/notes.txt 19 ")), "{dump}");
+}
+
+/// What the app says after an update without a country: a region file made by argus-cli, uploaded to Internal Flash. One
+/// without a country is refused.
+#[test]
+fn a_region_file_is_uploaded_only_with_a_country() {
+    let (mut h, fake) = files("region");
+    let local = h.dir.join("home/.region_data");
+    h.double_click("Internal Flash");
+    h.wait("/int", |h| h.has("favorites.txt"));
+    let upload = |h: &mut Harness, data: &[u8]| {
+        std::fs::write(&local, data).unwrap();
+        h.click("Upload…");
+        h.set_field(0, local.to_str().unwrap());
+        h.click("Upload");
+    };
+    upload(&mut h, REGION_FILE_WITHOUT_COUNTRY);
+    h.wait("the refusal", |h| h.shows_text("no country"));
+    assert!(fake.changes().is_empty(), "{:?}", fake.changes());
+    upload(&mut h, REGION_FILE);
+    h.wait("the upload", |h| h.shows_text("Uploaded .region_data"));
+    drop(h);
+    fake.wait_ended(1);
+    assert_eq!(region_line(&fake.last_dump().unwrap()), region_with(REGION_FILE).as_deref());
 }
 
 #[test]

@@ -16,6 +16,9 @@
 //! - for a backup: everything under one `int/` folder, names in ASCII (the firmware refuses
 //!   others), at most [`ArchiveLimits`] files, bytes and entries.
 //!
+//! One file of a good backup stays out: a region file without a country, as Argus wrote one until 2026-12-22 when
+//! nobody named a country. The firmware crashes on it at every start; [`BackupArchive::left_out`] names it.
+//!
 //! [`Session::restore`] then lists `/int` on the device, refuses a backup whose files are
 //! folders there (or the other way round) before writing anything, makes the folders that are
 //! missing and writes every file (replacing what is there). Files on the device that are not in
@@ -30,6 +33,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 
+use crate::assets::{check_region_data, is_region_file};
 use crate::ops::FileKind;
 use crate::session::{RpcError, Session};
 use crate::transfer::Limits;
@@ -82,9 +86,16 @@ pub struct BackupEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackupArchive {
     pub entries: Vec<BackupEntry>,
+    /// The device paths of region files without a country, which are not in `entries`
+    /// ([`NO_COUNTRY`](crate::assets::NO_COUNTRY)).
+    pub left_out: Vec<String>,
 }
 
 impl BackupArchive {
+    /// Does it bring region data back?
+    pub fn has_region_data(&self) -> bool {
+        self.entries.iter().any(|e| is_region_file(&e.path))
+    }
     pub fn files(&self) -> usize {
         self.entries.iter().filter(|e| !e.dir).count()
     }
@@ -252,10 +263,14 @@ pub fn read_backup(input: impl Read, limits: &ArchiveLimits) -> Result<BackupArc
                 if parts.len() != parent.len() + 1 {
                     continue;
                 }
-                out.entries.push(BackupEntry { path: format!("/{}", parts.join("/")), dir: *dir, data: data.clone() });
+                let path = format!("/{}", parts.join("/"));
                 if *dir {
                     next.push(parts.clone());
+                } else if check_region_data(&path, data).is_err() {
+                    out.left_out.push(path);
+                    continue;
                 }
+                out.entries.push(BackupEntry { path, dir: *dir, data: data.clone() });
             }
         }
         level = next;

@@ -85,6 +85,10 @@ static void region(const QByteArray &fallback, const QByteArray &text)
         return;
     }
     const auto country = info.countryOr(fallback);
+    if(country.isEmpty()) {
+        out << "no country\n";
+        return;
+    }
     const auto keys = info.countryBandKeys(country);
     QStringList hexKeys;
     for(const auto &k : keys) hexKeys << QString::fromLatin1(k.toHex());
@@ -93,8 +97,7 @@ static void region(const QByteArray &fallback, const QByteArray &text)
         bands.append({b.start, b.end, b.powerLimit, b.dutyCycle});
     }
     const auto data = RegionData(country, bands).encode();
-    out << "ok " << (country.isEmpty() ? QByteArray("-") : country.toHex()) << " " << (hexKeys.isEmpty() ? QStringLiteral("-") : hexKeys.join(','))
-        << " " << data.toHex() << "\n";
+    out << "ok " << country.toHex() << " " << hexKeys.join(',') << " " << data.toHex() << "\n";
 }
 
 int main(int argc, char **argv)

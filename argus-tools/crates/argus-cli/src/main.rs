@@ -23,6 +23,7 @@ use flipper_rpc::ops::{Entry, InfoSource};
 use flipper_rpc::transfer::Limits;
 use flipper_rpc::transport::{SerialTransport, Transport};
 use flipper_rpc::{RpcError, Session};
+use flipper_updates::region::Region;
 
 /// How long a reboot or factory reset waits for the device to leave the port (`"gone"`).
 pub(crate) const GONE_WAIT: Duration = Duration::from_secs(5);
@@ -51,7 +52,8 @@ const HELP: &str = "argus-cli — talk to a Flipper Zero over RPC (JSON on stdou
                      fus, option-bytes, repair; needs --dfu-socket PATH (see argus-cli recovery)
   updates ...        Flipper's update server, no device: directory | fetch CHANNEL TYPE
                      TARGET FILE (see argus-cli updates help)
-  region FILE        the region data for /int/.region_data from the region bundle (no device)
+  region FILE        the region data for /int/.region_data from the region bundle (no device);
+                     no FILE without a country (the server's, else --country)
   version | help
 
   These change the device and do nothing without --yes (exit 2, nothing opened):
@@ -65,9 +67,14 @@ const HELP: &str = "argus-cli — talk to a Flipper Zero over RPC (JSON on stdou
   update FILE        upload an update package (.tgz) to /ext/update and start the device's
                      own updater (no DFU); checked whole first, like restore. A device not of
                      the development region first gets region data from --update-server
-                     (a failure there is reported and the update goes on, as in the C++ app)
+                     (a failure there is reported and the update goes on, as in the C++ app;
+                     so it does when no country is known: the device keeps its region data)
   reboot             restart the device
   erase              factory reset: the device formats /int and restarts
+
+  None of these writes region data without a country to /int/.region_data (the firmware crashes
+  on it at every start): push refuses it; restore, like recovery legacy-update, leaves it out of
+  the backup and names it under \"left_out\".
 
   The other commands only read from the device. Names the device lists that could lead outside
   DEST (.., /, \\, NUL, control characters) are refused and listed under \"refused\".
@@ -76,7 +83,7 @@ const HELP: &str = "argus-cli — talk to a Flipper Zero over RPC (JSON on stdou
   --socket PATH   a Unix socket carrying the same byte stream (tests use a fake Flipper here)
   --timeout MS    per-read timeout, default 5000
   --update-server URL  the update server (default https://update.flipperzero.one; https only)
-  --country CC    the country for region data when the server names none
+  --country CC    the country for region data when the server names none: two letters, e.g. DE
   --datastore DB  the capture datastore, default the one the Argus app and the Sarina API use
                   ($XDG_DATA_HOME/Argus/chymaera/chymaera.db)";
 
@@ -143,10 +150,10 @@ fn parse(args: Vec<String>) -> Result<Cmd, Usage> {
             }
             "--country" => {
                 let cc = value("--country")?;
-                if !(1..=8).contains(&cc.len()) || !cc.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                    return Err(Usage("--country takes a country code such as DE or US".into()));
+                if cc.len() != 2 || !cc.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                    return Err(Usage("--country takes a country's two letters, such as DE or US".into()));
                 }
-                cmd.country = Some(cc);
+                cmd.country = Some(cc.to_ascii_uppercase());
             }
             "--poll-ms" => {
                 let ms: u64 = value("--poll-ms")?.parse().map_err(|_| Usage("--poll-ms takes milliseconds".into()))?;
@@ -255,6 +262,11 @@ fn check_backup(path: &Path) -> Result<flipper_rpc::restore::BackupArchive, (Str
         .map_err(|e| ("archive".to_string(), e.to_string()))
 }
 
+/// What a restore of this backup leaves out, and why.
+fn left_out(a: &flipper_rpc::restore::BackupArchive) -> Vec<Value> {
+    a.left_out.iter().map(|p| json!({"path": p, "reason": flipper_rpc::assets::NO_COUNTRY})).collect()
+}
+
 /// Reads and checks an update package without opening the device.
 fn check_package(path: &Path) -> Result<flipper_rpc::update::UpdatePackage, (String, String)> {
     let meta = std::fs::metadata(path).map_err(|e| ("local".to_string(), format!("{}: {e}", path.display())))?;
@@ -312,13 +324,14 @@ fn run(cmd: &Cmd) -> Result<Value, RpcError> {
             Ok(json!({"ok": true, "command": "push", "path": cmd.words[2], "bytes": data.len()}))
         }
         "restore" => {
-            let r = s.restore(&archive.expect("checked above"))?;
+            let archive = archive.expect("checked above");
+            let r = s.restore(&archive)?;
             // as the C++ app: the device restarts so that it loads the restored settings
             s.system_reboot(flipper_rpc::write::RebootMode::Os)?;
             let gone = s.wait_until_gone(GONE_WAIT);
             Ok(json!({
                 "ok": true, "command": "restore", "file": cmd.words[1], "dirs_made": r.dirs_made,
-                "dirs_kept": r.dirs_kept, "files": r.files, "bytes": r.bytes, "rebooted": true, "gone": gone,
+                "dirs_kept": r.dirs_kept, "files": r.files, "bytes": r.bytes, "left_out": left_out(&archive), "rebooted": true, "gone": gone,
             }))
         }
         "reboot" => {
@@ -446,8 +459,8 @@ fn run(cmd: &Cmd) -> Result<Value, RpcError> {
 }
 
 /// The C++ `FullUpdateOperation`'s first step: region data for a device that is not of the development region,
-/// fetched from the update server and written to `/int/.region_data`. As in the C++ app a failure here is only
-/// reported (under `"region_data"`) and the update goes on; the device keeps its region data.
+/// fetched from the update server and written to `/int/.region_data`. As in the C++ app a failure here, or no country
+/// to make it for, is only reported (under `"region_data"`) and the update goes on; the device keeps its region data.
 fn update_region(cmd: &Cmd, s: &mut Session<Box<dyn Transport>>) -> Result<Value, RpcError> {
     // the device information as the C++ app reads it: devinfo, or the old request on firmware before protocol 0.14
     let info = match s.property_get("devinfo") {
@@ -462,7 +475,11 @@ fn update_region(cmd: &Cmd, s: &mut Session<Box<dyn Transport>>) -> Result<Value
         return Ok(json!("not needed (development region)"));
     }
     let d = match updates::fetch_region_data(cmd) {
-        Ok(d) => d,
+        Ok(Region::Data(d)) => d,
+        Ok(Region::NoCountry) => {
+            let so = "the Flipper keeps the region data it has; --country CC names one (two letters, such as DE or US)";
+            return Ok(updates::no_country_json(so));
+        }
         Err((code, m)) => return Ok(json!({"written": false, "error": {"code": code, "message": m}})),
     };
     let mut v = updates::region_json(&d);
@@ -514,7 +531,7 @@ fn main() -> ExitCode {
                 Ok(a) if !cmd.yes => {
                     print(json!({
                         "ok": false, "command": "restore", "file": file, "checked": true,
-                        "files": a.files(), "dirs": a.dirs(), "bytes": a.bytes(),
+                        "files": a.files(), "dirs": a.dirs(), "bytes": a.bytes(), "left_out": left_out(&a),
                         "error": {"code": "confirm", "message": "the backup is fine; restoring it changes the device: run again with --yes"},
                     }));
                     return ExitCode::from(2);

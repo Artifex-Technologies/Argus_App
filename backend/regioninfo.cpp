@@ -59,9 +59,18 @@ bool RegionInfo::isError() const
     return m_isError;
 }
 
+// A country the firmware can hold: it keeps three bytes of it (country_code in its furi_hal_region.h), cuts a longer
+// one and gives them out as text. The Rust port's rule (flipper_updates::region).
+static bool isCountryCode(const RegionInfo::CountryKey &key)
+{
+    return !key.isEmpty() && key.size() <= 3 && std::all_of(key.cbegin(), key.cend(), [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    });
+}
+
 bool RegionInfo::hasCountryCode() const
 {
-    return !m_country.isEmpty();
+    return isCountryCode(m_country);
 }
 
 const QString &RegionInfo::errorString() const
@@ -81,7 +90,7 @@ const RegionInfo::CountryKey &RegionInfo::detectedCountry() const
 
 const RegionInfo::CountryKey RegionInfo::countryOr(const CountryKey &fallback) const
 {
-    return hasCountryCode() ? m_country : fallback;
+    return hasCountryCode() ? m_country : isCountryCode(fallback) ? fallback : CountryKey();
 }
 
 const RegionInfo::BandKeyList &RegionInfo::defaultBandKeys() const
