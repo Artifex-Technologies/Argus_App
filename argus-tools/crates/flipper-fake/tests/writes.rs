@@ -7,7 +7,8 @@ use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::Duration;
 
-use flipper_fake::{archives, FakeFlipper, Transcript};
+use flipper_fake::{archives, firmware, FakeFlipper, Transcript, REGION_FILE, REGION_FILE_WITHOUT_COUNTRY};
+use flipper_rpc::assets::{read_bundle, BundleLimits};
 use flipper_rpc::proto::pb::main::Content;
 use flipper_rpc::proto::pb::CommandStatus;
 use flipper_rpc::restore::{read_backup, ArchiveLimits};
@@ -176,6 +177,76 @@ fn restore_brings_int_back_and_refuses_a_conflict_before_writing() {
     let (r, _, dump) = run(empty, move |mut s| s.restore(&archive));
     assert_eq!(r.unwrap().dirs_made, 2);
     assert_eq!(dump, FakeFlipper::standard().dump());
+}
+
+/// The firmware crashes at every start on a region file without a country: no write sends one, whatever the path calls
+/// that file (`/int` is the card's `.int` folder; FatFs takes a name in any case, with separators doubled and trailing
+/// dots and spaces, and ends it at a control character), nor one that cannot be read or whose country the firmware could
+/// not hold. Nor does a file without one get there by a rename.
+#[test]
+fn a_region_file_without_a_country_is_never_sent() {
+    let ((), t, dump) = run(FakeFlipper::standard(), |mut s| {
+        let paths = [
+            "/int/.region_data",
+            "/int/.REGION_DATA",
+            "/int//.region_data",
+            "/int/.region_data. ",
+            "/ext/.int/.region_data",
+            "/any/.int/.region_data",
+            "/int/.region_data\n/x",
+        ];
+        for path in paths {
+            for data in [REGION_FILE_WITHOUT_COUNTRY, &REGION_FILE[..8], b"\x0a\x00", b"text", b"", b"\x0a\x01\x00", b"\x0a\x02\xff\xfe"] {
+                let r = s.storage_write(path, data);
+                assert!(matches!(&r, Err(RpcError::Invalid(m)) if m.contains("no country")), "{path:?} {data:02x?}: {r:?}");
+            }
+        }
+        s.storage_write("/int/.region_data", REGION_FILE).unwrap();
+        // any other file may hold what it likes
+        s.storage_write("/int/.region_data.bak", REGION_FILE_WITHOUT_COUNTRY).unwrap();
+        s.storage_write("/int/good", REGION_FILE).unwrap();
+        s.storage_remove("/int/.region_data", false).unwrap();
+        let r = s.storage_rename("/int/.region_data.bak", "/int/.Region_Data");
+        assert!(matches!(&r, Err(RpcError::Invalid(m)) if m.contains("no country")), "{r:?}");
+        s.storage_rename("/int/good", "/int/.region_data").unwrap();
+    });
+    let writes = t.requests.iter().filter(|r| matches!(r.content, Some(Content::StorageWriteRequest(_)))).count();
+    let renames = t.requests.iter().filter(|r| matches!(r.content, Some(Content::StorageRenameRequest(_)))).count();
+    assert_eq!((writes, renames), (3, 1), "only the good ones went out: {:?}", t.requests);
+    assert!(line(&dump, "/int/.region_data").is_some_and(|l| l.contains(&format!(" {} ", REGION_FILE.len()))));
+}
+
+#[test]
+fn a_backup_gives_back_only_a_region_file_with_a_country() {
+    let read = |name: &str, data: &[u8]| {
+        let mut int = archives::standard_int();
+        int.push(archives::Raw::file(name, data));
+        read_backup(&archives::gzip(&archives::tar(&int, true))[..], &ArchiveLimits::default()).unwrap()
+    };
+    for name in ["int/.region_data", "int/.Region_Data"] {
+        let bad = read(name, REGION_FILE_WITHOUT_COUNTRY);
+        assert_eq!((bad.files(), bad.left_out.as_slice(), bad.has_region_data()), (4, &[format!("/{name}")][..], false));
+        let good = read(name, REGION_FILE);
+        assert_eq!((good.files(), good.left_out.len(), good.has_region_data()), (5, 0, true), "{name}");
+        assert!(good.entries.iter().any(|e| e.path == format!("/{name}") && e.data == REGION_FILE));
+    }
+    // a file of that name elsewhere is not the region file
+    let other = read("int/sub/.region_data", REGION_FILE_WITHOUT_COUNTRY);
+    assert_eq!((other.files(), other.left_out.len(), other.has_region_data()), (5, 0, false));
+}
+
+#[test]
+fn an_install_goes_on_without_region_data_and_refuses_one_without_a_country_first() {
+    let bundle = read_bundle(&firmware::resources_archive(false)[..], &BundleLimits::default()).unwrap();
+    let b2 = bundle.clone();
+    let (r, t, dump) = run(FakeFlipper::standard().with_region(1), move |mut s| s.finish_install(&b2, None, None));
+    assert_eq!(r.unwrap().0.files_written, 4);
+    assert!(line(&dump, "/int/.region_data").is_none());
+    assert!(matches!(t.requests.last().unwrap().content, Some(Content::SystemRebootRequest(_))));
+    let (r, t, _) =
+        run(FakeFlipper::standard().with_region(1), move |mut s| s.finish_install(&bundle, Some(REGION_FILE_WITHOUT_COUNTRY), None));
+    assert!(matches!(&r, Err(RpcError::Invalid(m)) if m.contains("no country")), "{r:?}");
+    assert!(t.requests.is_empty(), "refused before anything is sent");
 }
 
 #[test]

@@ -6,8 +6,9 @@
 //! Inputs are generated from fixed seeds: directories and region bundles built from parts that are right,
 //! missing, of the wrong type, out of range or at the edge (hashes of every length and case, URLs of every
 //! scheme, versions that overflow or are not numbers, band values at and past the firmware's limits, band names
-//! that do not exist), now and then cut short or not JSON at all. Both must read the same channels, versions,
-//! files and latest versions, and make the same region data bytes (or both refuse).
+//! that do not exist, countries the firmware cannot hold), now and then cut short or not JSON at all. Both must read
+//! the same channels, versions, files and latest versions, and make the same region data bytes (or both refuse, or
+//! both know no country).
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -295,7 +296,9 @@ fn gen_bundle(rng: &mut Rng) -> Vec<u8> {
     field(rng, &mut p, "bands", v);
     let v = format!("{{{}}}", countries.join(","));
     field(rng, &mut p, "countries", v);
-    let v = rng.pick(&["null", "\"DE\"", "\"US\"", "\"\"", "\"XX\"", "\"JP\""]).to_string();
+    let v = rng
+        .pick(&["null", "\"DE\"", "\"US\"", "\"\"", "\"XX\"", "\"JP\"", "\"419\"", "\"GERMANY\"", "\"D-\"", "\"\u{e9}\"", "\"D\\u0000\""])
+        .to_string();
     field(rng, &mut p, "country", v);
     let v = list(rng);
     field(rng, &mut p, "default", v);
@@ -311,17 +314,13 @@ fn rust_region(fallback: &[u8], text: &[u8]) -> String {
     match region::parse(text) {
         Err(_) => "invalid\n".into(),
         Ok(region::Bundle::ServerError { code, text }) => format!("error {code} {}\n", esc(&text)),
-        Ok(region::Bundle::Success(info)) => {
-            let country = info.country_or(fallback);
-            let keys: Vec<String> = info.band_names(&country).iter().map(hex::encode).collect();
-            let data = region::encode(&country, &info.bands_for(&country));
-            format!(
-                "ok {} {} {}\n",
-                if country.is_empty() { "-".to_string() } else { hex::encode(&country) },
-                if keys.is_empty() { "-".to_string() } else { keys.join(",") },
-                hex::encode(data)
-            )
-        }
+        Ok(region::Bundle::Success(info)) => match region::region_data(text, fallback).unwrap() {
+            region::Region::NoCountry => "no country\n".into(),
+            region::Region::Data(d) => {
+                let keys: Vec<String> = info.band_names(&d.country).iter().map(hex::encode).collect();
+                format!("ok {} {} {}\n", hex::encode(&d.country), keys.join(","), hex::encode(d.bytes))
+            }
+        },
     }
 }
 
@@ -394,7 +393,7 @@ fn region_matches_the_cpp_app() {
     }
     let mut rng = Rng(seed() ^ 0xb0b);
     let inputs: Vec<Vec<u8>> = (0..CASES).map(|_| gen_bundle(&mut rng)).collect();
-    for fallback in ["-", "DE", "XX"] {
+    for fallback in ["-", "DE", "XX", "419", "GERMANY"] {
         let fb: &[u8] = if fallback == "-" { b"" } else { fallback.as_bytes() };
         compare("region", &[fallback], &inputs, |t| rust_region(fb, t));
     }

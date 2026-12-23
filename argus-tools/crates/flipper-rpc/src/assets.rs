@@ -17,8 +17,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 
 use md5::{Digest, Md5};
+use prost::Message as _;
 
-use crate::proto::pb::CommandStatus;
+use crate::proto::pb::{CommandStatus, Region};
 use crate::restore::{gunzip, read_tar, ArchiveError, BackupArchive, RestoreReport};
 use crate::session::{RpcError, Session};
 use crate::transport::Transport;
@@ -372,10 +373,10 @@ impl<T: Transport> Session<T> {
     }
 
     /// The steps of the C++ full repair (and update) once the firmware runs: the resources, the region
-    /// data, a restart. The development region (0) needs no region data (the C++ app skips the step); any other
-    /// needs `region_data`, the bytes for `/int/.region_data` made from Flipper's region bundle
-    /// (`flipper_updates::region`), and without them this refuses before anything is sent. Returns the assets
-    /// report; the device then restarts.
+    /// data, a restart. `region_data`: the bytes for `/int/.region_data` made from Flipper's region bundle
+    /// (`flipper_updates::region`); `None` for the development region (0), which needs none (the C++ app skips the
+    /// step), and when nobody named a country ([`without_region_data`]). Bytes without a country are refused before
+    /// anything is sent. Returns the assets report; the device then restarts.
     ///
     /// `restore`: the legacy update's backup of `/int`, written back before the region step, so an older
     /// `/int/.region_data` in the backup never replaces the fresh one (both apps since 2026-11-12; the C++
@@ -383,11 +384,12 @@ impl<T: Transport> Session<T> {
     pub fn finish_install(
         &mut self,
         bundle: &Bundle,
-        region: u32,
         region_data: Option<&[u8]>,
         restore: Option<&BackupArchive>,
     ) -> Result<(AssetsReport, Option<RestoreReport>), RpcError> {
-        let region_data = check_region(region, region_data)?;
+        if let Some(data) = region_data {
+            check_region_data(REGION_DATA_PATH, data)?;
+        }
         let r = self.install_assets(bundle)?;
         let restored = match restore {
             Some(archive) => Some(self.restore(archive)?),
@@ -404,13 +406,45 @@ impl<T: Transport> Session<T> {
 /// Where the firmware reads its region data (`RegionProvisioningOperation`).
 pub const REGION_DATA_PATH: &str = "/int/.region_data";
 
-/// The region data to write for a device of this region: none for the development region (0), else the
-/// bytes given, which must be there (and not empty: an empty file is "no region data" to the firmware).
-pub fn check_region(region: u32, region_data: Option<&[u8]>) -> Result<Option<&[u8]>, RpcError> {
-    match (region, region_data) {
-        (0, _) => Ok(None),
-        (_, Some(d)) if !d.is_empty() => Ok(Some(d)),
-        _ => Err(RpcError::Invalid(format!("the device's region ({region}) needs region data from Flipper's region bundle"))),
+/// Why a region file is refused, or left out of a restore.
+pub const NO_COUNTRY: &str =
+    "no country can be read from it that the Flipper's firmware could use, and it can crash at every start on such region data";
+
+/// Refuses a region file without a country. The firmware takes the country from `/int/.region_data` without looking
+/// whether it is there (`region_load_file` in applications/services/region/region.c), crashes and restarts at every start
+/// until the file is deleted from the card. Bytes that are no region data have no country either.
+pub(crate) fn check_region_data(path: &str, data: &[u8]) -> Result<(), RpcError> {
+    if is_region_file(path) && !Region::decode(data).is_ok_and(|r| usable_country(&r.country_code)) {
+        return Err(RpcError::Invalid(format!("{path} is not written: {NO_COUNTRY}")));
+    }
+    Ok(())
+}
+
+/// Can the firmware use this country? It keeps the first three bytes (`FuriHalRegion::country_code`) and gives them out as
+/// text in `devinfo`, where bytes that are none end every connection.
+fn usable_country(code: &[u8]) -> bool {
+    !code.is_empty() && code.iter().take(3).all(u8::is_ascii_alphanumeric)
+}
+
+/// Is `path` the region file? `/int` is the card's `.int` folder and `/any` the card; FatFs takes a name in any case, with
+/// its separators doubled or turned round and with dots and spaces after it, and ends the path at a control character. Its
+/// short names (`REGION~1`), which it has for a file that is there already, are not looked for.
+pub(crate) fn is_region_file(path: &str) -> bool {
+    let path = path.split(|c: char| c < ' ').next().unwrap_or_default();
+    let names = path.split(['/', '\\']).map(|n| n.trim_end_matches(['.', ' '])).filter(|n| !n.is_empty());
+    let plain: String = names.map(|n| format!("/{}", n.to_ascii_lowercase())).collect();
+    matches!(plain.as_str(), REGION_DATA_PATH | "/ext/.int/.region_data" | "/any/.int/.region_data")
+}
+
+/// What a device of this built-in region (not the development one) does without region data: `furi_hal_region_get`
+/// falls back to bands in the firmware for the first three; the others have none (`subghz_app`,
+/// `furi_hal_subghz_set_frequency`).
+pub fn without_region_data(region: u32) -> &'static str {
+    match region {
+        1 => "it uses the bands built in for Europe and Russia",
+        2 => "it uses the bands built in for the USA, Canada and Australia",
+        3 => "it uses the bands built in for Japan",
+        _ => "its Sub-GHz app does not open and it sends on no frequency",
     }
 }
 

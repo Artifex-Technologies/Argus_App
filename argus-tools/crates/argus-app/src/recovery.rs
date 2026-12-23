@@ -26,6 +26,7 @@ use std::time::Duration;
 use flipper_dfu::line::SocketBootloader;
 use flipper_dfu::recovery::{self, Bootloader};
 use flipper_rpc::assets::Bundle;
+use flipper_updates::region::Region;
 
 use crate::device::{read_local, Outcome, Waker};
 use crate::discovery::Kind;
@@ -91,7 +92,7 @@ pub struct LegacyFiles {
     pub radio_note: String,
     pub resources: Bundle,
     /// The region data, made before anything changes (`None`: the development region needs none).
-    pub region_data: Option<Vec<u8>>,
+    pub region_data: Option<Region>,
 }
 
 impl LegacyFiles {
@@ -161,7 +162,7 @@ pub struct Finish {
     pub bundle: Bundle,
     pub restore: Option<flipper_rpc::restore::BackupArchive>,
     /// Made before anything changed; `None`: fetched then, if the device's region needs it (the repair).
-    pub region_data: Option<Vec<u8>>,
+    pub region_data: Option<Region>,
 }
 
 /// The end of the bootloader part.

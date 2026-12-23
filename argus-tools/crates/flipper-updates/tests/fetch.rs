@@ -45,7 +45,7 @@ fn directory_and_files_through_https() {
 fn region_bundle_through_https() {
     let (_dir, server, client) = setup();
     let text = client.get(&region_url(&server.base()), region::MAX_BUNDLE).unwrap();
-    let d = region::region_data(&text, b"").unwrap();
+    let region::Region::Data(d) = region::region_data(&text, b"").unwrap() else { panic!("the server names a country") };
     assert_eq!(d.country, b"DE");
     assert_eq!(d.bands.len(), 2);
 }

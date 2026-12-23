@@ -173,11 +173,7 @@ fn main() -> ExitCode {
             "--region" => match args.next().and_then(|n| n.parse::<u8>().ok()) {
                 Some(n) => {
                     region = n;
-                    for (k, v) in fake.devinfo.iter_mut() {
-                        if k == "hardware.region.builtin" {
-                            *v = n.to_string();
-                        }
-                    }
+                    fake = fake.with_region(n);
                 }
                 None => return usage(),
             },

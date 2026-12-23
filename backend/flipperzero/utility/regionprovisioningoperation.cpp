@@ -121,9 +121,18 @@ void RegionProvisioningOperation::generateRegionData()
     }
 
     const auto countryCode = regionInfo.countryOr(localeCountry());
+
+    // The firmware crashes at every start on region data without a country.
+    if(countryCode.isEmpty()) {
+        qCWarning(CATEGORY_DEBUG) << "Neither the server nor the system locale names a country, skipping region provisioning...";
+        setOperationState(UploadingRegionData);
+        advanceOperationState();
+        return;
+    }
+
     const auto bandKeys = regionInfo.countryBandKeys(countryCode);
 
-    qCDebug(CATEGORY_DEBUG) << "Detected region:" << (countryCode.isEmpty() ? QByteArrayLiteral("Unknown") : countryCode);
+    qCDebug(CATEGORY_DEBUG) << "Detected region:" << countryCode;
     qCDebug(CATEGORY_DEBUG) << "Allowed bands:" << bandKeys;
 
     BandInfoList bands;

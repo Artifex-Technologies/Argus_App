@@ -229,25 +229,26 @@ card. No difference turned up in the bootloader part; the resources install had 
 OTP's factory information). The C++ app reads the region bundle from the folder through its test hook (the file
 `bundle`); argus-cli fetches it over HTTPS from `flipper-fake --update-server` on 127.0.0.1, trusting the run's own
 test CA through `SSL_CERT_FILE`. A bundle whose server saw DE; one where the server names no country (the C++ app in
-the C locale, argus-cli without `--country`: both use the default bands and send no country code); the legacy update
-(`/int` restored, then the region data written), also with an older `/int/.region_data` on the device (the
-fresh data must stay); and a band of 200 dBm (both refuse the bundle and write no region data;
+the C locale, argus-cli without `--country`: since 2026-12-22 both end the repair, write no region data and say why,
+section 5); the legacy update (`/int` restored, then the region data written), also with an older `/int/.region_data` on
+the device (the fresh data must stay); and a band of 200 dBm (both refuse the bundle and write no region data;
 the C++ app has put the resources on the card by then, argus-cli has not). Same requests on the firmware, same
 `/int/.region_data` byte for byte, and the servers saw nothing but the bundle requests: 255 checks pass.
 `compare-cli.sh` does the same for the updater path (`qFlipper-cli firmware` and `argus-cli update` on a region-1
-fake): the region data written first, then the package; with the 200 dBm bundle neither writes region data, both
-say why and go on.
+fake): the region data written first, then the package; with the 200 dBm bundle, or one that names no country, neither
+writes region data (the Flipper keeps what it had), both say why and go on.
 
 **The update directory and region bundle against the C++ app's own.** `crates/flipper-updates/tests/qt-oracle` builds a
 program from the app's `updateregistry.cpp`, `flipperupdates.cpp`, `remotefilefetcher.cpp`, `regioninfo.cpp` and the
 plugin's `regiondata.cpp` (with nanopb; QtCore and QtNetwork, which it never uses for the network). `tests/qt_oracle.rs`
 feeds it and the Rust port 3000 generated directories per seed (channels, versions and files right, missing, of the
 wrong type; hashes of every length and case; URLs of every scheme; versions that are not numbers or overflow; repeated
-ids; cut short or not JSON) and 3000 region bundles, each with three fallback countries (band values at and past the
-firmware's limits, unknown band names, lists of the wrong type, server errors). Both must read the same channels in the
-same order, the same versions newest first, the same files and latest versions, and make the same `/int/.region_data`
-bytes, or both refuse. The fetcher's own checks (SHA-256 in either case, a size limit) are compared through its test
-hook. Five seeds agreed here (15 000 directories, 45 000 bundle readings). Against the C++ code before the fixes below,
+ids; cut short or not JSON) and 3000 region bundles, each with five fallback countries (band values at and past the
+firmware's limits, unknown band names, lists of the wrong type, server errors, countries the firmware cannot hold). Both
+must read the same channels in the same order, the same versions newest first, the same files and latest versions, and
+make the same `/int/.region_data` bytes, or both know no country, or both refuse. The fetcher's own checks (SHA-256 in
+either case, a size limit) are compared through its test hook. Five seeds agreed here (15 000 directories, 45 000 bundle
+readings; three seeds again on 2026-12-22, when the odd countries came in). Against the C++ code before the fixes below,
 every directory differed (the oracle's read of a channel the directory lacks aborted the program) and 1284 of 3000
 bundles did. The Linux workflow runs it. `tests/fetch.rs` runs `flipper_updates::fetch` against
 `flipper_fake::update_server`: HTTPS on 127.0.0.1 with a CA made for the test (ECDSA P-256 with ring, the
@@ -255,7 +256,9 @@ certificates written in DER by hand), never another host; directory, files and b
 one bit, an endless body, a length of 1 TB, a stall, a redirect to http or in a loop, a missing file and a server the
 client does not trust all end in an error within their limits. `argus-cli/tests/updates.rs` does the same for the CLI
 (trusting the test CA through `SSL_CERT_FILE`) and for `recovery finish` on a region-1 fake: the region data lands in
-`/int/.region_data`, and a bundle that cannot be fetched changes nothing on the device.
+`/int/.region_data`, and a bundle that cannot be fetched changes nothing on the device. With a bundle that names no
+country `region FILE` makes no file, and an update, a repair and the legacy update end without writing region data and
+say so.
 
 **The C++ CLI against the same fake.** The C++ app finds a Flipper by USB VID/PID. A test-only hook
 (`backend/testhooks.h`) changes that only when `ARGUS_TEST_SERIAL_PORT` names a port: the registry then does not
@@ -285,7 +288,8 @@ and the same bytes on the fake, and for every hostile archive no change request 
 open the port). The write requests are byte-identical to the C++ app's nanopb encoder (12 more frames in the
 fixture: write chunks, an empty file, mkdir, delete with and without `recursive`, rename, ping, reboot, factory reset,
 update). A storage that refuses every change (`--read-only`) must fail both restores at the same first write.
-Result on 2026-11-12: 136 checks, all passed (153 with the update below; 164 with its region scenarios).
+Result on 2026-11-12: 136 checks, all passed (153 with the update below; 164 with its region scenarios, 169 since
+2026-12-22 with the bundle that names no country).
 
 **The update through the device's updater.** `qFlipper-cli firmware PACKAGE.tgz` (the C++ `FullUpdateOperation`
 with a local package, which the GUI's "install from file" uses) and `argus-cli update PACKAGE.tgz --yes` against the
@@ -439,7 +443,8 @@ In `argus-tools/` (now a Cargo workspace; `cargo build` there still builds only 
   anything changes on the firmware side (the legacy update: before the backup), and its data is written to
   `/int/.region_data` after the resources (the legacy update: after `/int` is restored), then the restart, as the
   C++ app does. `argus-cli update` (the updater path) provisions the region first, as the C++
-  `FullUpdateOperation` does: a failure there is reported under `"region_data"` and the update goes on.
+  `FullUpdateOperation` does: a failure there is reported under `"region_data"` and the update goes on. When nobody
+  names a country, no region data is written (since 2026-12-22, section 5): all of these go on and say so there.
   `flipper-fake --update-server DIR --ca-out FILE` is the local HTTPS stand-in; `--region N` sets the fake's region.
   `compare-repair.sh` has four region scenarios (section 4).
 - The GUI shows the partial success (2026-11-12): the finish screen says "Done, with a warning" with
@@ -684,6 +689,32 @@ fresh region data, so an older `/int/.region_data` in the backup replaced it; th
 bands, so the fresh one now wins: `/int` is restored first, then the region data written
 (`LegacyUpdateOperation`, `flipper_rpc::assets::finish_install`; `compare-repair.sh`'s `region-legacy-old`).
 
+Found on 2026-12-22 and **fixed in both versions**: **region data without a country crashed the Flipper at every
+start.** When the region server named no country and nothing stood in for it (the C++ app in a locale without a
+territory, such as C; argus-cli without `--country`; the Rust app always), all three wrote the default bands to
+`/int/.region_data` without a `country_code`. The firmware copies the country without looking whether it is there
+(`region_load_file` in `applications/services/region/region.c`), so it crashed and restarted at every start until the
+file was deleted from the card. Now no region data is made without a country (`flipper-updates/tests/qt_oracle.rs`,
+`compare-cli.sh`'s `update-region-nocountry` and `compare-repair.sh`'s `region-nocountry` cover both versions,
+`argus-cli/tests/updates.rs` and the app's tests the rest):
+
+- A country is one to three ASCII letters or digits: the firmware keeps three bytes (`FuriHalRegion::country_code`),
+  cuts a longer one and gives them out as text. The server's is taken if it is one, else the fallback if that is one,
+  else there is none. `--country` takes exactly two, in either case: three typed letters ("DEU") fit the firmware, but
+  no country of the bundle, and would have meant the default bands without a word.
+- Nobody named one: the step is left out and the rest goes on. After an update the Flipper keeps the region data it
+  has. After a repair or legacy update without any on the card, the firmware uses the bands built in for the device's
+  region (1 Europe and Russia, 2 USA, Canada and Australia, 3 Japan); any other region has none, so the Sub-GHz app does
+  not open and the Flipper sends on no frequency (`furi_hal_region_get`, `subghz_app`,
+  `furi_hal_subghz_set_frequency`). The Rust programs say which it is and how to name a country; the C++ app writes a
+  line to its log.
+- The Rust programs refuse any write of a `/int/.region_data` no such country can be read from (`storage_write`, so
+  `argus-cli push` and the app's Upload too), and a rename that would put one there (`storage_rename` reads the file
+  before). Not looked at: FatFs's short names (`REGION~1`), and what is inside the resources archive of an update
+  package, which the Flipper unpacks itself. A backup may hold one that an earlier Argus wrote: a restore leaves it out
+  and names it (`"left_out"`; the app's "Done, with a warning"), also inside a legacy update. A backup's good one comes
+  back as before. The C++ app's restore, Upload and card snapshots do not look, so they still write such a file.
+
 A regression of my own, caught by porting the capture sync: once `GetFileTreeOperation` left unsafe names out,
 the C++ capture pull stopped counting them as failed (as `stagedPath` used to). `CaptureSync` now counts every
 refused name as failed again, and the Rust pull does the same.
@@ -692,18 +723,19 @@ For the full repair: the C++ app names the device in its bootloader from the OTP
 argus-cli does not (it has one device, the one on `--dfu-socket`); the C++ app waits for
 re-enumeration through hot-plug and argus-cli by trying the socket again (at most 30 s, as the C++ timeout); and
 for the steps on the firmware, argus-cli checks the whole resources bundle before it opens anything (the C++ app asks
-the device for its card first), reads the region from `devinfo` (the C++ app has it from its probe), and refuses a
-device of any region but the development one before sending anything, because that region's data comes from
-Flipper's server (the C++ app installs the resources first, then fetches it). For the legacy update: argus-cli keeps
+the device for its card first), reads the region from `devinfo` (the C++ app has it from its probe), and for a
+device of any region but the development one fetches the region data before it changes anything (the C++ app installs
+the resources first, then fetches it). For the legacy update: argus-cli keeps
 the backup of `/int` in the file `--backup` names (it must not exist, and it stays; the C++ app uses a temporary file),
 checks the region before the backup, and installs the wireless stack when it is given `RADIO.bin` (the C++ app
 compares the device's version with the update's; argus-cli has only the image).
 
 For the update server: argus-cli takes the country for the region data from the server, else from `--country`, else
-none (the default bands); the C++ app falls back to the system locale's territory, a language setting that says
-little about where the device is used. argus-cli fetches the region bundle before it changes anything on the firmware
-side; the C++ app installs the resources first and fails afterwards (`compare-repair.sh`'s `region-badband`). argus-cli
-never fetches firmware files during a repair (it takes local files; `argus-cli updates fetch` gets them, checked, before).
+there is none and no region data is written; the C++ app falls back to the system locale's territory, a language setting
+that says little about where the device is used. argus-cli fetches the region bundle before it changes anything on the
+firmware side; the C++ app installs the resources first and fails afterwards (`compare-repair.sh`'s `region-badband`).
+argus-cli never fetches firmware files during a repair (it takes local files; `argus-cli updates fetch` gets them,
+checked, before).
 
 What still differs, on purpose: the C++ app probes the device before a backup (and **sets its clock**) and starts the
 screen stream and a status screen; the Rust CLI only reads what the command needs. For writes: the Rust CLI asks for
@@ -788,7 +820,10 @@ screen's size, or copied. The Actions tab and the main button do what qFlipper's
 and the update through the device's updater, from the selected channel on the update server or from a `.tgz` (with
 the warning that official firmware replaces a fork). Before an update, a device of any region but the development
 one gets its region data from the server, as the C++ `FullUpdateOperation` does; a failure there is noted and the
-update goes on. Files are fetched only after the dialog is confirmed. The main button follows the C++ rules
+update goes on. When the server names no country (the app never guesses one), the device keeps the region data it has,
+and the update ends in "Done, with a warning", which says so and how to make region data with `argus-cli --country`; a
+restore that left out a region file without a country (section 5) ends in a warning too. The log keeps every warning.
+Files are fetched only after the dialog is confirmed. The main button follows the C++ rules
 (`firmware.rs`: `canUpdate`, `canInstall`, `canRepair`, the branch's channel); the directory is read when a device
 connects (Settings can turn that off) or on "Try again". After an operation that restarts the device, Continue waits
 for it to come back and connects again.
@@ -838,7 +873,9 @@ touched. The wireless stack goes on only when the device's is missing, of anothe
 the device reboots into its bootloader; there the firmware is written (with a wireless stack update, the repair's
 order), the chip starts it, and once it is back the resources, `/int` restored, the region data and a restart. A
 wireless stack that was not installed ends in "Done, with a warning" (`updated, but the radio stack was not
-installed: ...`), the partial success `argus-cli` reports with exit 3. Found while porting it: the C++ app compared
+installed: ...`), the partial success `argus-cli` reports with exit 3. A server that names no country does too: the
+warning says that the device has the backup's region data or, without any, what it does then; if both happened, both
+are shown. Found while porting it: the C++ app compared
 the wireless stack versions as text (`QString`'s `<`), so a 1.9.x stack counted as newer than 1.17.x and was left on,
 and a 1.13.x stack counted as older than 1.2.x; both apps compare them as numbers since 2026-11-13
 (`compare-repair.sh` `legacy-server-1-9`).
@@ -859,8 +896,9 @@ thread. With resources (always from the server), the repair then waits (at most 
 not in recovery mode, the chip started as its firmware, connects to it whatever auto-connect says, and runs the steps
 on the firmware on its device worker (`finish_install`: the region data made first for a device not of the
 development region, from the server, before anything changes; the resources onto the card; the region data; a
-restart), as `argus-cli recovery repair --resources --port` and the C++ `FullRepairOperation` do. "Leave recovery
-mode" runs `exit_recovery`. The only
+restart), as `argus-cli recovery repair --resources --port` and the C++ `FullRepairOperation` do. Without a country from
+the server the repair is done without region data and ends in a warning that says what the device does then. "Leave
+recovery mode" runs `exit_recovery`. The only
 bootloader the app can reach is one on a Unix socket (`--dfu-socket`, `flipper_dfu::line::SocketBootloader`, now
 shared with argus-cli); a device in recovery mode found on USB is listed, and asking it for anything is refused in the
 dialog before anything starts. A repair whose wireless stack was not installed ends in "Done, with a warning" and the
@@ -894,12 +932,14 @@ now has an explicit id; the console tests click right after the console opens.
   qFlipper's sequences (press-short-release for a click, press-long-repeat-release for a hold, the keyboard's keys).
 - Every confirmation: cancelled once, nothing that changes the device (write, mkdir, delete, rename, reboot, reset,
   update) reaches the fake; confirmed, exactly that request and the change on the fake. Bad names are refused in the
-  dialog, an existing local file is never overwritten.
+  dialog, an existing local file is never overwritten, a region file without a country is not uploaded.
 - Operations (`tests/operations.rs`): backup (the archive read back), restore onto a changed `/int` (the backup's
   files back, the restart last, the device reconnected), a hostile backup refused with nothing sent, erase, an update
   from a file and one the device refuses (no restart), an update from `flipper_fake::update_server` on 127.0.0.1 with
   the test's own CA for a region-1 device (nothing downloaded before the dialog is confirmed; the region data written
-  first), and an unreachable server ("Try again").
+  first), the same when the server names no country (the region file the device had is still there, the warning on
+  screen and in the log), a restore of a backup whose region file has no country (left out and named; a good one comes
+  back), and an unreachable server ("Try again").
 - The console (`tests/console.rs`): a pull of all capture folders (26 rows; nothing under `/ext/u2f` or an `assets`
   folder read; nothing changed on the device; a second pull finds nothing new), notes and the log, and the API started
   from the app on a free port with the test's token (ping, a wrong token refused, `log.tail` sees the console's note),
@@ -915,7 +955,8 @@ now has an explicit id; the console tests click right after the console opens.
   reached (from the server or from files). The repair from the server for a region-1 device: the chip's lives drive
   the test's device list (bootloader, gone, then a fake Flipper on another socket); the release channel's files and
   the region bundle fetched from the local HTTPS fake, then on the firmware the resources, the region data and a
-  restart last. A damaged wireless stack archive on the server: refused, not one request reaches the bootloader. The
+  restart last; when the server names no country, no region file, and a warning that says what a device of region 1 or 4
+  does then. A damaged wireless stack archive on the server: refused, not one request reaches the bootloader. The
   repair from files with resources goes on to the firmware too (development region: no region data).
 - The live screen's protocol (`flipper-fake/tests/stream.rs`): stream start, input events and stop are the C++ app's
   bytes (the nanopb fixture), a quiet device leaves the session usable, frames of the wrong length are skipped.
@@ -932,7 +973,9 @@ now has an explicit id; the console tests click right after the console opens.
   first, the firmware written and started, the wireless stack left alone (current), then `/int` restored, the region
   data after it, a restart last, nothing on a card it lacks. With a 1.9.3 stack (older than the update's 1.17.3) and a
   stuck FUS: the stack is tried, not installed, and the update ends in "Done, with a warning" (`updated, but the radio
-  stack was not installed: ...`).
+  stack was not installed: ...`). When the server names no country: the backup's good region file comes back, one
+  without a country does not; with a flash block of the wireless stack refused as well, both warnings are whole on the
+  screen.
 - The tools window (`tests/tools.rs`): a package picked with the picker and opened (2 apps, compatible with 88.2), the
   install planned (nothing written), cancelled (nothing written) and confirmed (exactly the two apps under
   `/ext/apps`), planned again (both there: nothing to do until an overwrite is ticked; then one written), the check-up

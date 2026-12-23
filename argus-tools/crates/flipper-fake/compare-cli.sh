@@ -295,7 +295,7 @@ run_update() { # run_update NAME SIDE PACKAGE [fake args...]
         start_fake "$d" 2 --dump "$d/dump.txt" "$@"
         mkdir -p "$d/tmp"
         # shellcheck disable=SC2086
-        env TMPDIR="$d/tmp" ARGUS_TEST_SERIAL_PORT=$port ${cpp_fwdir:+ARGUS_TEST_FIRMWARE_DIR=$cpp_fwdir} \
+        env TMPDIR="$d/tmp" ARGUS_TEST_SERIAL_PORT=$port ${cpp_fwdir:+ARGUS_TEST_FIRMWARE_DIR=$cpp_fwdir} ${cpp_locale:+LC_ALL=$cpp_locale} \
             timeout 90 "$cpp" firmware "$pkg" > "$d/stdout.txt" 2> "$d/stderr.txt" < /dev/null
     else
         start_fake "$d" 1 --dump "$d/dump.txt" "$@"
@@ -368,6 +368,7 @@ echo "== update of a region-1 Flipper: region data first, as the C++ FullUpdateO
 # the run's own test CA. A failure there is only reported, in both, and the update goes on.
 "$fake" --write-firmware "$out/fw" || { echo "could not write the firmware folder" >&2; exit 1; }
 cp -r "$out/fw" "$out/fw-badband" && sed -i 's/"max_power":14/"max_power":200/' "$out/fw-badband/bundle"
+cp -r "$out/fw" "$out/fw-nocountry" && sed -i 's/"country":"DE"/"country":null/' "$out/fw-nocountry/bundle"
 start_server() { # start_server NAME DIR FD: sets $upd
     mkfifo "$out/$1.stdin"
     "$fake" --update-server "$2" --ca-out "$out/$1.pem" < "$out/$1.stdin" > "$out/$1.out" 2> "$out/$1.err" &
@@ -381,13 +382,19 @@ start_server srv_main "$out/fw" 7
 upd_main=$upd
 start_server srv_badband "$out/fw-badband" 8
 upd_badband=$upd
+start_server srv_nocountry "$out/fw-nocountry" 9
+upd_nocountry=$upd
 cpp_fwdir=$out/fw rs_upd=$upd_main rs_ca=$out/srv_main.pem
 run_update update-region cpp "$out/archives/update.tgz" --region 1
 run_update update-region rs "$out/archives/update.tgz" --region 1
 cpp_fwdir=$out/fw-badband rs_upd=$upd_badband rs_ca=$out/srv_badband.pem
 run_update update-region-bad cpp "$out/archives/update.tgz" --region 1
 run_update update-region-bad rs "$out/archives/update.tgz" --region 1
-cpp_fwdir= rs_upd= rs_ca=
+# nobody names a country (the C++ app takes its locale's, and the C locale has none)
+cpp_fwdir=$out/fw-nocountry rs_upd=$upd_nocountry rs_ca=$out/srv_nocountry.pem cpp_locale=C.UTF-8
+run_update update-region-nocountry cpp "$out/archives/update.tgz" --region 1 --old-region-data
+run_update update-region-nocountry rs "$out/archives/update.tgz" --region 1 --old-region-data
+cpp_fwdir= rs_upd= rs_ca= cpp_locale=
 same_restore update-region
 check "update-region: both wrote /int/.region_data first, then the package" \
     "$(ok=0; for side in cpp rs; do grep -q '^f /int/.region_data ' "$out/update-region-$side/dump.txt" && head -1 "$out/update-region-$side/storage.txt" | grep -q 'StorageWriteRequest /int/.region_data' || ok=1; done; echo $ok)"
@@ -396,11 +403,17 @@ check "update-region-bad: neither wrote region data, both said why and went on" 
     "$(! grep -q '/int/.region_data' "$out/update-region-bad-cpp/dump.txt" "$out/update-region-bad-rs/dump.txt" &&
        grep -q 'failed to perform region data provisioning' "$out/update-region-bad-cpp/stderr.txt" "$out/update-region-bad-cpp/stdout.txt" &&
        grep -q 'Band value out of range' "$out/update-region-bad-rs/stdout.txt"; echo $?)"
-exec 7>&- 8>&-
+same_restore update-region-nocountry
+check "update-region-nocountry: the region data the Flipper had stays, both said why and went on" \
+    "$(old=$("$fake" --old-region-data --print-dump | grep '^f /int/.region_data ') &&
+       grep -qxF "$old" "$out/update-region-nocountry-cpp/dump.txt" && grep -qxF "$old" "$out/update-region-nocountry-rs/dump.txt" &&
+       grep -q 'Neither the server nor the system locale names a country' "$out/update-region-nocountry-cpp/stderr.txt" "$out/update-region-nocountry-cpp/stdout.txt" &&
+       grep -q '"code":"no_country"' "$out/update-region-nocountry-rs/stdout.txt"; echo $?)"
+exec 7>&- 8>&- 9>&-
 wait
-check "the update servers saw only the two bundle requests" \
-    "$(test "$(cat "$out/srv_main.out" "$out/srv_badband.out" | grep -c '^GET /regions/api/v0/bundle$')" = 2 &&
-       test "$(cat "$out/srv_main.out" "$out/srv_badband.out" | grep -c '^GET ')" = 2; echo $?)"
+check "the update servers saw only the three bundle requests" \
+    "$(test "$(cat "$out/srv_main.out" "$out/srv_badband.out" "$out/srv_nocountry.out" | grep -c '^GET /regions/api/v0/bundle$')" = 3 &&
+       test "$(cat "$out/srv_main.out" "$out/srv_badband.out" "$out/srv_nocountry.out" | grep -c '^GET ')" = 3; echo $?)"
 
 echo "== nothing changes the device without --yes (argus-cli)"
 for c in "restore $out/backup-cpp/backup.tgz" "update $out/archives/update.tgz" "erase" "reboot" "mkdir /int/x" "rm /int/favorites.txt" "mv /int/a /int/b" "push $out/standard.dump /int/x"; do

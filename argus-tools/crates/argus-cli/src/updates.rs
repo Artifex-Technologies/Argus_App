@@ -25,12 +25,15 @@ argus-cli [--update-server URL] [--country CC] region FILE
                            (which must not exist)
   region FILE              the region bundle made into the bytes the firmware reads from
                            /int/.region_data, written to FILE (which must not exist): the
-                           bands for the country the server saw, else for --country, else the
-                           default bands
+                           bands for the country the server saw, else for --country (the
+                           default bands for a country the bundle does not list). Without a
+                           country no FILE is written: the firmware crashes at every start on
+                           region data that names none
 
   --update-server URL      default https://update.flipperzero.one (only https)
-  --country CC             the country to use when the server names none (the C++ app takes
-                           the system locale's territory there; argus-cli never guesses)";
+  --country CC             the country to use when the server names none: two letters, such as
+                           DE or US (the C++ app takes the system locale's territory there;
+                           argus-cli never guesses)";
 
 pub(crate) fn server(cmd: &Cmd) -> &str {
     cmd.update_server.as_deref().unwrap_or(flipper_updates::DEFAULT_SERVER)
@@ -56,7 +59,7 @@ pub(crate) fn get_directory(c: &Client, server: &str) -> Result<directory::Direc
 }
 
 /// The region data for this server and `--country`.
-pub(crate) fn fetch_region_data(cmd: &Cmd) -> Result<region::RegionData, (String, String)> {
+pub(crate) fn fetch_region_data(cmd: &Cmd) -> Result<region::Region, (String, String)> {
     let c = client()?;
     let text = c.get(&flipper_updates::region_url(server(cmd)), region::MAX_BUNDLE).map_err(|e| (e.code().into(), e.to_string()))?;
     let fallback = cmd.country.as_deref().unwrap_or("").as_bytes();
@@ -70,6 +73,13 @@ pub(crate) fn region_json(d: &region::RegionData) -> Value {
         "bytes": d.bytes.len(),
     })
 }
+
+/// The result of a step that wrote no region data because nobody named a country: `so` says what the Flipper has now.
+pub(crate) fn no_country_json(so: &str) -> Value {
+    json!({"written": false, "error": {"code": "no_country", "message": format!("{NO_COUNTRY}, so {so}")}})
+}
+
+const NO_COUNTRY: &str = "the update server named no country";
 
 fn run_words(cmd: &Cmd, words: &[&str]) -> Result<Value, (String, String)> {
     match words {
@@ -114,7 +124,10 @@ fn run_words(cmd: &Cmd, words: &[&str]) -> Result<Value, (String, String)> {
             if path.exists() {
                 return Err(("exists".into(), format!("{file} exists")));
             }
-            let d = fetch_region_data(cmd)?;
+            let region::Region::Data(d) = fetch_region_data(cmd)? else {
+                let how = "name one with --country CC (two letters, such as DE or US); nothing was written";
+                return Err(("no_country".into(), format!("{NO_COUNTRY}: {how}")));
+            };
             write_new(path, &d.bytes)?;
             Ok(json!({"ok": true, "command": "region", "file": file, "region_data": region_json(&d)}))
         }

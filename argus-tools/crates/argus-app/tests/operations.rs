@@ -10,7 +10,7 @@ use argus_app::app::Stage;
 use argus_app::net::Net;
 use common::*;
 use flipper_fake::update_server::{TestCa, UpdateServer};
-use flipper_fake::{archives, FakeFlipper};
+use flipper_fake::{archives, FakeFlipper, REGION_FILE, REGION_FILE_WITHOUT_COUNTRY};
 
 fn connect(name: &str, fake: FakeFlipper, opts: Options) -> (Harness, Fake) {
     let dir = tempdir(name);
@@ -94,6 +94,35 @@ fn restore_writes_the_backup_and_restarts_the_device() {
     assert_eq!(int(&fake.last_dump().unwrap()), int(&standard), "the backup's files are back");
 }
 
+/// Restores a backup of the fake's `/int` with this region file; the end's warning and the fake's files.
+fn restore_with(name: &str, region_file: &[u8]) -> (Option<String>, String) {
+    let (mut h, fake) = connect(name, FakeFlipper::standard().with_changed_int(), Options::default());
+    let mut int = archives::standard_int();
+    int.push(archives::Raw::file("int/.region_data", region_file));
+    let file = h.dir.join("home/int.tgz");
+    std::fs::write(&file, archives::gzip(&archives::tar(&int, true))).unwrap();
+    actions(&mut h);
+    h.click("Restore");
+    h.set_field(0, file.to_str().unwrap());
+    h.click("Restore");
+    finished(&mut h);
+    let Stage::Finished { warning } = h.app.stage().clone() else { panic!("{:?}", h.app.stage()) };
+    fake.wait_ended(1);
+    (warning, fake.last_dump().unwrap())
+}
+
+#[test]
+fn a_restore_leaves_out_a_region_file_without_a_country_and_says_so() {
+    let (warning, dump) = restore_with("restore-r1", REGION_FILE_WITHOUT_COUNTRY);
+    assert_eq!(region_line(&dump), None);
+    assert!(dump.contains("f /int/sub/deep.txt "), "the rest is back: {dump}");
+    let w = warning.expect("a warning");
+    assert!(w.contains("/int/.region_data") && w.contains("no country"), "{w}");
+    // a good one comes back
+    let (warning, dump) = restore_with("restore-r2", REGION_FILE);
+    assert_eq!((warning, region_line(&dump)), (None, region_with(REGION_FILE).as_deref()));
+}
+
 #[test]
 fn a_hostile_backup_is_refused_before_anything_is_sent() {
     let (mut h, fake) = connect("hostile", FakeFlipper::standard(), Options::default());
@@ -175,13 +204,7 @@ fn an_update_from_the_server_needs_its_dialog_and_writes_the_region_data() {
     let dir = tempdir("update-server");
     let (server, net) = server(&dir);
     // a device of region 1: its region data comes from the server first
-    let mut device = FakeFlipper::standard();
-    for (k, v) in device.devinfo.iter_mut() {
-        if k == "hardware.region.builtin" {
-            *v = "1".into();
-        }
-    }
-    let fake = Fake::start(&dir, device);
+    let fake = Fake::start(&dir, FakeFlipper::standard().with_region(1));
     let mut h = Harness::new(&dir, vec![socket_device(&fake.sock)], Options { check_updates: true, net: Some(net), ..Options::default() });
     h.wait("the directory", |h| h.has("INSTALL"));
     h.settle();
@@ -199,6 +222,34 @@ fn an_update_from_the_server_needs_its_dialog_and_writes_the_region_data() {
     let changes = fake.changes();
     assert!(changes[0].contains("StorageWriteRequest /int/.region_data"), "the region data first: {changes:?}");
     assert!(changes.iter().any(|c| c.contains("SystemUpdateRequest")), "{changes:?}");
+    assert_eq!(h.app.stage(), &Stage::Finished { warning: None });
+}
+
+#[test]
+fn an_update_without_a_country_keeps_the_region_data_and_says_so() {
+    let dir = tempdir("update-nc");
+    let (_server, net) = server(&dir);
+    std::fs::write(dir.join("firmware/bundle"), flipper_fake::firmware::region_bundle(None)).unwrap();
+    let fake = Fake::start(&dir, FakeFlipper::standard().with_region(1).with_old_region_data());
+    let mut h = Harness::new(&dir, vec![socket_device(&fake.sock)], Options { check_updates: true, net: Some(net), ..Options::default() });
+    h.wait("the directory", |h| h.has("INSTALL"));
+    h.click("INSTALL");
+    h.click("Update");
+    finished(&mut h);
+    let changes = fake.changes();
+    assert!(!changes.iter().any(|c| c.contains(".region_data")), "{changes:?}");
+    assert!(changes.iter().any(|c| c.contains("SystemUpdateRequest")), "the update went on: {changes:?}");
+    fake.wait_ended(1);
+    assert_eq!(region_line(&fake.last_dump().unwrap()), region_with(REGION_FILE).as_deref());
+    let Stage::Finished { warning: Some(w) } = h.app.stage().clone() else { panic!("{:?}", h.app.stage()) };
+    assert!(w.contains("named no country") && w.contains("keeps the region data it has") && w.contains("argus-cli --country CC"), "{w}");
+    h.settle();
+    assert!(h.shows("Done, with a warning") && h.shows(&w));
+    // the words stay readable in the log
+    h.click("CONTINUE");
+    h.click("LOGS");
+    h.settle();
+    assert!(h.shows_text(&w));
 }
 
 #[test]
