@@ -31,7 +31,7 @@ Produces `build/qFlipper` (GUI) and `build/qFlipper-cli`. The `--recursive` matt
 - Rebuilt at `ARG-1.3.3r1`; `chymaera selftest` still 11 of 11.
 - **Submodules copied from Windows are not checkouts.** If `3rdparty/nanopb` or `driver-tool/libwdi` exist but `git submodule status` shows a leading `-`, they are plain (CRLF) copies: move them aside and run `git submodule update --init --recursive`.
 - **Device access:** the Flipper shows up as `/dev/ttyACM0`, owned by `root:uucp`. Until `sh setup_rules.sh` installs the udev rules, the app cannot open it (a "No such file" error from `./setup_rules.sh` means you are not in the repo root; the script is not executable, so run it with `sh`).
-- **Menu entry:** see "Run" in the README for the user-local `argus` launcher. The Yggdrasil panel needs a restart to list a newly added app.
+- **Menu entry:** see "Run" in [BUILDING.md](BUILDING.md) for the user-local `argus` launcher. The Yggdrasil panel needs a restart to list a newly added app.
 - **Not yet checked:** the GUI against a live device (screen streaming, file manager, backups, the console view) and the custom-firmware warning dialog.
 
 ## Update 2026-11-09: CI and the release tarball
