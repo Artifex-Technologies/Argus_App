@@ -91,6 +91,10 @@ fn normalise(line: &str, d: &Path) -> String {
         out.push_str(rest);
         s = out;
     }
+    // the app's own version goes up with each release
+    let version = argus_api::bridge::VERSION;
+    let s = s.replace(&format!("\"version\":\"{version}\""), "\"version\":\"@VERSION@\"");
+    let s = s.replace(&format!("subsystem {version} ready"), "subsystem @VERSION@ ready");
     let d = d.display();
     s.replace(&format!("{d}/files"), "@FILES@").replace(&format!("{d}/data"), "@DATA@").replace(&format!("{d}/run"), "@RUN@")
 }
