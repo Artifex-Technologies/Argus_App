@@ -21,6 +21,8 @@ set -u
 cpp=$1 rs=$2 tools=$3 fake=$4 out=$5 record=${6:-}
 here=$(cd "$(dirname "$0")" && pwd)
 fixtures=$here/tests/fixtures
+version=$(tr -d '[:space:]' < "$here/../../../VERSION") # both servers say it; it goes up with each release
+version=${version//./\\.}
 
 if [ -z "${ARGUS_API_NETNS:-}" ]; then
     for b in "$cpp" "$rs" "$tools" "$fake"; do [ -x "$b" ] || { echo "not executable: $b" >&2; exit 2; }; done
@@ -116,7 +118,8 @@ requests() {
 normalise() { # normalise DIR < answers
     sed -E -e 's/"timestamp":"[^"]*"/"timestamp":"T"/g' -e 's/"epochMs":[0-9]+/"epochMs":0/g' -e 's/"ts":[0-9]+/"ts":0/g' \
         -e 's/"serverPort":[0-9]+/"serverPort":0/g' -e 's/127\.0\.0\.1:[0-9]+/127.0.0.1:PORT/g' \
-        -e "s#$1/files#@FILES@#g" -e "s#$1/data#@DATA@#g" -e "s#$1/run#@RUN@#g"
+        -e "s#$1/files#@FILES@#g" -e "s#$1/data#@DATA@#g" -e "s#$1/run#@RUN@#g" \
+        -e "s/\"version\":\"$version\"/\"version\":\"@VERSION@\"/g" -e "s/subsystem $version ready/subsystem @VERSION@ ready/g"
 }
 
 echo "== the recorded requests ($(grep -c '' "$fixtures/api_requests.txt") lines), each server on its own copy"
