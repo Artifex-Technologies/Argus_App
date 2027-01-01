@@ -34,9 +34,9 @@ pub fn run(dir: &Path, fw: FirmwareApi, packages: &[String], out: Option<&Path>,
     let mut candidates: Vec<package::AppEntry> = Vec::new();
     let mut packages_read = Vec::new();
     if !packages.is_empty() {
-        let out = out.ok_or_else(|| Error::new("usage", "--out is required with --package"))?;
+        let out = out.ok_or_else(|| Error::new("usage", "--package also needs --out."))?;
         for pkg in packages {
-            progress(&format!("reading package {}", crate::display_text(pkg.as_bytes(), 200)));
+            progress(&format!("Reading package {}…", crate::display_text(pkg.as_bytes(), 200)));
             let r = package::scan(Path::new(pkg), out, Limits::default(), Some(fw))?;
             packages_read.push(json!({"package": r.package, "apps": r.apps.len(), "incomplete": r.incomplete, "warnings": r.warnings}));
             candidates.extend(r.apps);

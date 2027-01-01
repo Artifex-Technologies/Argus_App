@@ -30,62 +30,63 @@ pub(crate) const GONE_WAIT: Duration = Duration::from_secs(5);
 
 const APP_VERSION: &str = include_str!("../../../../VERSION").trim_ascii();
 
-const HELP: &str = "argus-cli — talk to a Flipper Zero over RPC (JSON on stdout)
+const HELP: &str = "argus-cli: use a Flipper Zero from the command line. Each command prints JSON.
 
   argus-cli (--port DEVICE | --socket PATH) [--timeout MS] COMMAND
 
   info               protobuf version and device information
-  ls PATH            list a directory on the device, e.g. /ext
-  stat PATH          one file or directory (exists: false when missing)
-  df PATH            total and free space of /int or /ext
-  md5 PATH           MD5 of a file, computed on the device
-  date               the device clock
-  pull PATH DEST     copy a file or directory off the device to DEST (must not exist)
-  backup FILE        /int as a .tar.gz the C++ app's restore reads (FILE must not exist)
-  screen DIR         the screen as PBM images (DIR must not exist); --frames N, default 1
-  capture pull PATH  pull a capture folder (or a path inside one) into the datastore
-  capture pull-all   pull every capture folder into the datastore
-  chymaera ...       serve | watch | parse FILE | import FILE | selftest, as qFlipper-cli
-                     chymaera (plain text like it; serve and watch use the device named
-                     with --port/--socket, if any: see argus-cli chymaera)
-  recovery ...       the DFU bootloader: info, and (with --yes) exit, boot, firmware, radio,
-                     fus, option-bytes, repair; needs --dfu-socket PATH (see argus-cli recovery)
-  updates ...        Flipper's update server, no device: directory | fetch CHANNEL TYPE
+  ls PATH            list a folder on your Flipper, such as /ext
+  stat PATH          show one file or folder (exists: false if there is none)
+  df PATH            show the total and free space of /int or /ext
+  md5 PATH           show the MD5 of a file, computed on your Flipper
+  date               show the clock of your Flipper
+  pull PATH DEST     copy a file or folder to DEST on your computer (DEST must not exist)
+  backup FILE        save /int as a .tar.gz that the Qt app can restore (FILE must not exist)
+  screen DIR         save the screen as PBM images (DIR must not exist); --frames N, default 1
+  capture pull PATH  copy a capture folder, or a path inside one, into the datastore
+  capture pull-all   copy every capture folder into the datastore
+  chymaera ...       serve | watch | parse FILE | import FILE | selftest, the same as
+                     qFlipper-cli chymaera (prints plain text; serve and watch use the Flipper
+                     named with --port or --socket, if any; see argus-cli chymaera)
+  recovery ...       the DFU bootloader: info and, with --yes, exit, boot, firmware, radio,
+                     fus, option-bytes, and repair; needs --dfu-socket PATH (see argus-cli
+                     recovery)
+  updates ...        the update server, without a Flipper: directory | fetch CHANNEL TYPE
                      TARGET FILE (see argus-cli updates help)
-  region FILE        the region data for /int/.region_data from the region bundle (no device);
-                     no FILE without a country (the server's, else --country)
+  region FILE        create the region data for /int/.region_data, without a Flipper; needs a
+                     country from the server or from --country
   version | help
 
-  These change the device and do nothing without --yes (exit 2, nothing opened):
-  mkdir PATH         make a folder
-  rm PATH            remove a file or an empty folder (--recursive: a folder and all in it)
+  These change your Flipper. They only run with --yes (otherwise exit 2, and nothing is sent):
+  mkdir PATH         create a folder
+  rm PATH            delete a file or an empty folder (--recursive: a folder and all in it)
   mv OLD NEW         rename or move
-  push FILE PATH     write a local file to the device (replacing PATH)
-  restore FILE       restore a backup of /int (from backup, or the C++ app's), then reboot;
-                     the archive is checked whole first, before the port is opened: without
-                     --yes only that check runs
-  update FILE        upload an update package (.tgz) to /ext/update and start the device's
-                     own updater (no DFU); checked whole first, like restore. A device not of
-                     the development region first gets region data from --update-server
-                     (a failure there is reported and the update goes on, as in the C++ app;
-                     so it does when no country is known: the device keeps its region data)
-  reboot             restart the device
-  erase              factory reset: the device formats /int and restarts
+  push FILE PATH     copy a file from your computer to your Flipper (replaces PATH)
+  restore FILE       restore a backup of /int, then restart your Flipper; the whole backup is
+                     checked first (without --yes, only the check runs)
+  update FILE        copy an update package (.tgz) to /ext/update and start the updater on your
+                     Flipper (no DFU); checked first, like restore. Unless it's a development
+                     region device, your Flipper first gets region data from --update-server.
+                     If that fails or no country is known, this is reported, the update goes
+                     on, and your Flipper keeps the region data it has
+  reboot             restart your Flipper
+  erase              factory reset: your Flipper formats /int and restarts
 
-  None of these writes region data without a country to /int/.region_data (the firmware crashes
-  on it at every start): push refuses it; restore, like recovery legacy-update, leaves it out of
-  the backup and names it under \"left_out\".
+  Region data without a country is never written to /int/.region_data, because the firmware
+  would crash every time it starts. push stops with an error, while restore and recovery
+  legacy-update leave it out of the backup and list it under \"left_out\".
 
-  The other commands only read from the device. Names the device lists that could lead outside
-  DEST (.., /, \\, NUL, control characters) are refused and listed under \"refused\".
+  All other commands only read from your Flipper. Names that could lead outside DEST (.., /, \\,
+  NUL, control characters) are left out and listed under \"refused\".
 
-  --port DEVICE   the Flipper's serial port, e.g. /dev/ttyACM0 (never guessed)
-  --socket PATH   a Unix socket carrying the same byte stream (tests use a fake Flipper here)
-  --timeout MS    per-read timeout, default 5000
+  --port DEVICE   the serial port of your Flipper, such as /dev/ttyACM0
+  --socket PATH   a Unix socket with the same byte stream (the tests use a fake Flipper here)
+  --timeout MS    how long to wait for each answer, default 5000
   --update-server URL  the update server (default https://update.flipperzero.one; https only)
-  --country CC    the country for region data when the server names none: two letters, e.g. DE
-  --datastore DB  the capture datastore, default the one the Argus app and the Sarina API use
-                  ($XDG_DATA_HOME/Argus/chymaera/chymaera.db)";
+  --country CC    the country for region data if the server doesn't name one: two letters,
+                  such as DE
+  --datastore DB  the capture datastore, by default the one that the Argus app and the Sarina
+                  API use ($XDG_DATA_HOME/Argus/chymaera/chymaera.db)";
 
 enum Target {
     Port(PathBuf),
@@ -128,11 +129,11 @@ fn parse(args: Vec<String>) -> Result<Cmd, Usage> {
     };
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
-        let mut value = |name: &str| it.next().ok_or_else(|| Usage(format!("{name} needs a value")));
+        let mut value = |name: &str| it.next().ok_or_else(|| Usage(format!("{name} needs a value.")));
         match a.as_str() {
             "--port" | "--socket" => {
                 if cmd.target.is_some() {
-                    return Err(Usage("give one --port or --socket".into()));
+                    return Err(Usage("Use only one --port or --socket.".into()));
                 }
                 let p = PathBuf::from(value(&a)?);
                 cmd.target = Some(if a == "--port" { Target::Port(p) } else { Target::Socket(p) });
@@ -144,41 +145,41 @@ fn parse(args: Vec<String>) -> Result<Cmd, Usage> {
             "--update-server" => {
                 let url = value("--update-server")?;
                 if !url.starts_with("https://") || url.len() > 2048 {
-                    return Err(Usage("--update-server takes an https URL".into()));
+                    return Err(Usage("--update-server needs an https URL.".into()));
                 }
                 cmd.update_server = Some(url);
             }
             "--country" => {
                 let cc = value("--country")?;
                 if cc.len() != 2 || !cc.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                    return Err(Usage("--country takes a country's two letters, such as DE or US".into()));
+                    return Err(Usage("--country needs two letters, such as DE or US.".into()));
                 }
                 cmd.country = Some(cc.to_ascii_uppercase());
             }
             "--poll-ms" => {
-                let ms: u64 = value("--poll-ms")?.parse().map_err(|_| Usage("--poll-ms takes milliseconds".into()))?;
+                let ms: u64 = value("--poll-ms")?.parse().map_err(|_| Usage("--poll-ms needs a number of milliseconds.".into()))?;
                 if !(10..=5000).contains(&ms) {
-                    return Err(Usage("--poll-ms must be between 10 and 5000".into()));
+                    return Err(Usage("--poll-ms has to be between 10 and 5000.".into()));
                 }
                 cmd.poll = Duration::from_millis(ms);
             }
             "--yes" => cmd.yes = true,
             "--recursive" => cmd.recursive = true,
             "--frames" => {
-                let n: usize = value("--frames")?.parse().map_err(|_| Usage("--frames takes a number".into()))?;
+                let n: usize = value("--frames")?.parse().map_err(|_| Usage("--frames needs a number.".into()))?;
                 if !(1..=flipper_rpc::screen::MAX_FRAMES).contains(&n) {
-                    return Err(Usage(format!("--frames must be between 1 and {}", flipper_rpc::screen::MAX_FRAMES)));
+                    return Err(Usage(format!("--frames has to be between 1 and {}.", flipper_rpc::screen::MAX_FRAMES)));
                 }
                 cmd.frames = n;
             }
             "--timeout" => {
-                let ms: u64 = value("--timeout")?.parse().map_err(|_| Usage("--timeout takes milliseconds".into()))?;
+                let ms: u64 = value("--timeout")?.parse().map_err(|_| Usage("--timeout needs a number of milliseconds.".into()))?;
                 if !(10..=600_000).contains(&ms) {
-                    return Err(Usage("--timeout must be between 10 and 600000 ms".into()));
+                    return Err(Usage("--timeout has to be between 10 and 600000 milliseconds.".into()));
                 }
                 cmd.timeout = Duration::from_millis(ms);
             }
-            s if s.starts_with("--") => return Err(Usage(format!("unknown option {s}"))),
+            s if s.starts_with("--") => return Err(Usage(format!("Unknown option: {s}"))),
             _ => cmd.words.push(a),
         }
     }
@@ -218,7 +219,7 @@ pub(crate) fn open(target: &Target, timeout: Duration) -> Result<Box<dyn Transpo
         if ok {
             Ok(())
         } else {
-            Err(RpcError::Invalid(format!("{} is not a {}", p.display(), if want_socket { "socket" } else { "serial device" })))
+            Err(RpcError::Invalid(format!("{} isn't a {}.", p.display(), if want_socket { "socket" } else { "serial port" })))
         }
     };
     match target {
@@ -239,14 +240,14 @@ fn read_local(path: &Path, max: u64) -> Result<Vec<u8>, RpcError> {
     use std::io::Read;
     let meta = std::fs::metadata(path).map_err(|e| RpcError::Local(format!("{}: {e}", path.display())))?;
     if !meta.is_file() {
-        return Err(RpcError::Local(format!("{} is not a regular file", path.display())));
+        return Err(RpcError::Local(format!("{} isn't a normal file.", path.display())));
     }
     let mut data = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(max + 1).read_to_end(&mut data))
         .map_err(|e| RpcError::Local(format!("{}: {e}", path.display())))?;
     if data.len() as u64 > max {
-        return Err(RpcError::Local(format!("{} is larger than {max} bytes", path.display())));
+        return Err(RpcError::Local(format!("{} is larger than {max} bytes.", path.display())));
     }
     Ok(data)
 }
@@ -255,7 +256,7 @@ fn read_local(path: &Path, max: u64) -> Result<Vec<u8>, RpcError> {
 fn check_backup(path: &Path) -> Result<flipper_rpc::restore::BackupArchive, (String, String)> {
     let meta = std::fs::metadata(path).map_err(|e| ("local".to_string(), format!("{}: {e}", path.display())))?;
     if !meta.is_file() {
-        return Err(("local".into(), format!("{} is not a regular file", path.display())));
+        return Err(("local".into(), format!("{} isn't a normal file.", path.display())));
     }
     let f = std::fs::File::open(path).map_err(|e| ("local".to_string(), format!("{}: {e}", path.display())))?;
     flipper_rpc::restore::read_backup(std::io::BufReader::new(f), &flipper_rpc::restore::ArchiveLimits::default())
@@ -271,7 +272,7 @@ fn left_out(a: &flipper_rpc::restore::BackupArchive) -> Vec<Value> {
 fn check_package(path: &Path) -> Result<flipper_rpc::update::UpdatePackage, (String, String)> {
     let meta = std::fs::metadata(path).map_err(|e| ("local".to_string(), format!("{}: {e}", path.display())))?;
     if !meta.is_file() {
-        return Err(("local".into(), format!("{} is not a regular file", path.display())));
+        return Err(("local".into(), format!("{} isn't a normal file.", path.display())));
     }
     let f = std::fs::File::open(path).map_err(|e| ("local".to_string(), format!("{}: {e}", path.display())))?;
     flipper_rpc::update::read_update_package(std::io::BufReader::new(f), &flipper_rpc::update::PackageLimits::default())
@@ -393,13 +394,14 @@ fn run(cmd: &Cmd) -> Result<Value, RpcError> {
             let roots: Vec<&str> = if all { argus_capture::sync::CAPTURE_ROOTS.to_vec() } else { vec![cmd.words[2].as_str()] };
             if let Some(bad) = roots.iter().find(|r| !argus_capture::sync::is_capture_root(r)) {
                 return Err(RpcError::Invalid(format!(
-                    "only the capture folders may be pulled, not {bad}: {}",
+                    "Only the capture folders can be copied, not {bad}: {}",
                     argus_capture::sync::CAPTURE_ROOTS.join(", ")
                 )));
             }
             let db = match &cmd.datastore {
                 Some(p) => p.clone(),
-                None => argus_capture::store::default_path().ok_or_else(|| RpcError::Local("no home folder for the datastore".into()))?,
+                None => argus_capture::store::default_path()
+                    .ok_or_else(|| RpcError::Local("Couldn't find your home folder for the datastore. Use --datastore.".into()))?,
             };
             let store = argus_capture::store::Store::open(&db).map_err(|e| RpcError::Local(e.to_string()))?;
             let label = if all { "all capture folders".to_string() } else { cmd.words[2].clone() };
@@ -420,7 +422,7 @@ fn run(cmd: &Cmd) -> Result<Value, RpcError> {
                 "datastore": db.display().to_string(),
             });
             if !r.failed.is_empty() {
-                out["error"] = json!({"code": "failed", "message": format!("{} file(s) could not be read", r.failed.len())});
+                out["error"] = json!({"code": "failed", "message": format!("Couldn't read {} of the files.", r.failed.len())});
             }
             Ok(out)
         }
@@ -477,7 +479,7 @@ fn update_region(cmd: &Cmd, s: &mut Session<Box<dyn Transport>>) -> Result<Value
     let d = match updates::fetch_region_data(cmd) {
         Ok(Region::Data(d)) => d,
         Ok(Region::NoCountry) => {
-            let so = "the Flipper keeps the region data it has; --country CC names one (two letters, such as DE or US)";
+            let so = "your Flipper keeps the region data it has. To choose one, use --country CC (two letters, such as DE or US).";
             return Ok(updates::no_country_json(so));
         }
         Err((code, m)) => return Ok(json!({"written": false, "error": {"code": code, "message": m}})),
@@ -532,7 +534,7 @@ fn main() -> ExitCode {
                     print(json!({
                         "ok": false, "command": "restore", "file": file, "checked": true,
                         "files": a.files(), "dirs": a.dirs(), "bytes": a.bytes(), "left_out": left_out(&a),
-                        "error": {"code": "confirm", "message": "the backup is fine; restoring it changes the device: run again with --yes"},
+                        "error": {"code": "confirm", "message": "The backup can be used. Restoring it changes your Flipper. To do it, run this again with --yes."},
                     }));
                     return ExitCode::from(2);
                 }
@@ -544,35 +546,35 @@ fn main() -> ExitCode {
             Ok(p) if !cmd.yes => {
                 print(json!({
                     "ok": false, "command": "update", "file": file, "checked": true, "package": p.dir, "files": p.files.len(),
-                    "error": {"code": "confirm", "message": "the package is fine; installing it changes the device: run again with --yes"},
+                    "error": {"code": "confirm", "message": "The package can be used. Installing it changes your Flipper. To do it, run this again with --yes."},
                 }));
                 return ExitCode::from(2);
             }
             Ok(_) => {}
         },
         ["mkdir" | "rm", _] | ["mv" | "push", _, _] | ["reboot"] | ["erase"] if !cmd.yes => {
-            return fail("confirm", format!("{} changes the device; run again with --yes", words[0]), 2)
+            return fail("confirm", format!("{} changes your Flipper. To do it, run this again with --yes.", words[0]), 2)
         }
         ["mkdir" | "rm", _] | ["mv" | "push", _, _] | ["reboot"] | ["erase"] => {}
-        ["mkdir" | "rm" | "restore" | "update"] => return fail("usage", format!("{} needs a path", words[0]), 2),
-        ["mv" | "push", ..] => return fail("usage", format!("{} needs two paths", words[0]), 2),
-        ["screen", dir] if Path::new(dir).exists() => return fail("exists", format!("{dir} exists"), 1),
+        ["mkdir" | "rm" | "restore" | "update"] => return fail("usage", format!("{} needs a path.", words[0]), 2),
+        ["mv" | "push", ..] => return fail("usage", format!("{} needs two paths.", words[0]), 2),
+        ["screen", dir] if Path::new(dir).exists() => return fail("exists", format!("{dir} already exists. Use another name."), 1),
         ["screen", _] => {}
-        ["screen"] => return fail("usage", "screen needs a new local folder".into(), 2),
-        ["ls" | "stat" | "df" | "md5"] => return fail("usage", format!("{} needs a device path", words[0]), 2),
-        ["pull", ..] => return fail("usage", "pull needs a device path and a new local path".into(), 2),
+        ["screen"] => return fail("usage", "screen needs the name of a new folder on your computer.".into(), 2),
+        ["ls" | "stat" | "df" | "md5"] => return fail("usage", format!("{} needs a path on your Flipper.", words[0]), 2),
+        ["pull", ..] => return fail("usage", "pull needs a path on your Flipper and a new path on your computer.".into(), 2),
         ["capture", "pull", path] if !argus_capture::sync::is_capture_root(path) => {
             // refused before the device is even opened
             let roots = argus_capture::sync::CAPTURE_ROOTS.join(", ");
-            return fail("not_allowed", format!("only the capture folders may be pulled, not {path}: {roots}"), 1);
+            return fail("not_allowed", format!("Only the capture folders can be copied, not {path}: {roots}"), 1);
         }
         ["capture", "pull", _] | ["capture", "pull-all"] => {}
-        ["capture", ..] => return fail("usage", "capture pull PATH | capture pull-all".into(), 2),
-        ["backup"] => return fail("usage", "backup needs a new local file".into(), 2),
-        _ => return fail("usage", format!("unknown command: {}", words.join(" ")), 2),
+        ["capture", ..] => return fail("usage", "Use capture pull PATH or capture pull-all.".into(), 2),
+        ["backup"] => return fail("usage", "backup needs the name of a new file on your computer.".into(), 2),
+        _ => return fail("usage", format!("Unknown command: {}", words.join(" ")), 2),
     }
     if cmd.target.is_none() {
-        return fail("usage", "name the Flipper with --port DEVICE or --socket PATH".into(), 2);
+        return fail("usage", "Choose a Flipper with --port DEVICE or --socket PATH.".into(), 2);
     }
     match run(&cmd) {
         Ok(v) => {

@@ -113,7 +113,7 @@ fn recovery_mode_shows_and_cancelled_dialogs_send_nothing() {
     h.snapshot("recovery");
     // the main button: the repair from the update server
     h.click("REPAIR");
-    assert!(h.shows("Repair Device?") && h.shows_text("release channel will be downloaded"));
+    assert!(h.shows("Repair your Flipper?") && h.shows_text("from the release channel will be downloaded"));
     h.click("Cancel");
     fill(&mut h, &fw, true);
     h.click("Cancel");
@@ -137,7 +137,7 @@ fn a_damaged_firmware_file_is_refused_in_the_dialog() {
     h.set_field(0, bad.to_str().unwrap());
     h.click("Repair");
     h.settle();
-    assert!(h.app.dialog().is_some_and(|d| d.error.as_deref().is_some_and(|e| e.contains("firmware file is refused"))));
+    assert!(h.app.dialog().is_some_and(|d| d.error.as_deref().is_some_and(|e| e.contains("firmware file can't be used"))));
     assert!(boot.finish().log.is_empty());
 }
 
@@ -161,10 +161,10 @@ fn a_wireless_stack_that_is_not_installed_is_a_partial_success() {
     h.click("Repair");
     h.wait("the end", |h| matches!(h.app.stage(), Stage::Finished { .. } | Stage::Error { .. }));
     let Stage::Finished { warning: Some(w) } = h.app.stage().clone() else { panic!("{:?}", h.app.stage()) };
-    assert!(w.starts_with("repaired, but the radio stack was not installed: "), "{w}");
+    assert!(w.starts_with("Repaired, but couldn't install the wireless stack: "), "{w}");
     h.settle();
-    assert!(h.shows("Done, with a warning") && h.shows(&w));
-    assert!(h.shows("Operation has finished, but not all of it: see the warning."));
+    assert!(h.shows("Finished with a warning") && h.shows(&w));
+    assert!(h.shows("Finished, but not everything worked. See the warning."));
     h.snapshot("finished-warning");
     assert!(boot.finish().booted_firmware);
 }
@@ -187,7 +187,7 @@ fn a_device_in_recovery_mode_on_usb_is_never_reached() {
     let mut h = Harness::new(&dir, vec![Found { kind: Kind::RecoveryUsb("1-4".into()) }], Options::default());
     h.wait("recovery mode", |h| h.has("REPAIR"));
     let refused = |h: &Harness| {
-        h.app.dialog().is_some_and(|d| d.error.as_deref().is_some_and(|e| e.contains("cannot reach a device in recovery mode over USB")))
+        h.app.dialog().is_some_and(|d| d.error.as_deref().is_some_and(|e| e.contains("Recovery mode isn't supported over USB yet")))
     };
     // from the server: refused before anything is fetched
     h.click("REPAIR");
@@ -250,7 +250,7 @@ fn warning(h: &mut Harness) -> String {
 fn a_repair_without_a_country_ends_without_region_data_and_says_what_that_means() {
     for (name, region, means) in [
         ("rec-nc1", 1, "the bands built in for Europe and Russia"),
-        ("rec-nc4", 4, "its Sub-GHz app does not open and it sends on no frequency"),
+        ("rec-nc4", 4, "its Sub-GHz app won't open and it can't send on any frequency"),
     ] {
         let dir = tempdir(&format!("{name}-srv"));
         let (_server, net) = update_server(&dir, false);
@@ -259,7 +259,7 @@ fn a_repair_without_a_country_ends_without_region_data_and_says_what_that_means(
         h.click("REPAIR");
         h.click("Repair");
         let w = warning(&mut h);
-        assert!(w.contains("named no country") && w.contains(means) && w.contains("argus-cli --country CC"), "{w}");
+        assert!(w.contains("didn't say which country") && w.contains(means) && w.contains("argus-cli --country CC"), "{w}");
         assert!(boot.finish().booted_firmware, "the repair is done");
         let changes = changes(&fake);
         assert!(changes.iter().any(|c| c.contains("StorageWriteRequest /ext/Readme.txt")), "{changes:?}");
@@ -300,7 +300,7 @@ fn the_repair_from_the_server_then_the_steps_on_the_firmware() {
     assert!(changes.iter().any(|c| c.contains("StorageWriteRequest /int/.region_data")), "{changes:?}");
     assert!(changes.last().is_some_and(|c| c.contains("SystemRebootRequest")), "{changes:?}");
     h.settle();
-    assert!(h.shows("Success!"));
+    assert!(h.shows("Finished"));
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn the_developer_tab_needs_developer_mode() {
 fn a_running_flipper_on_usb_is_never_rebooted_into_a_bootloader_the_app_cannot_reach() {
     // the firmware on USB would come back as a USB bootloader, which this build cannot reach
     let why = argus_app::recovery::unreachable_from_firmware(&Kind::Serial("/dev/null".into())).unwrap();
-    assert!(why.contains("cannot reach the bootloader over USB") && why.contains("nothing was sent"), "{why}");
+    assert!(why.contains("isn't supported over USB yet") && why.contains("Nothing was sent"), "{why}");
     assert_eq!(argus_app::recovery::unreachable_from_firmware(&Kind::Socket("f.sock".into())), None);
 }
 
@@ -398,15 +398,15 @@ fn the_wireless_stack_install_from_the_running_firmware_reboots_it_first() {
     let (mut h, boot, fake) = from_firmware("dev-fw-radio", running(), FakeFlipper::standard(), developer_mode());
     let fw = files(&h.dir.clone());
     h.click("Developer");
-    assert!(h.is_enabled("Install wireless fw") && h.is_enabled("Install FUS firmware"));
-    h.click("Install wireless fw");
-    assert!(h.shows_text("The device first restarts into recovery mode."));
+    assert!(h.is_enabled("Install wireless stack") && h.is_enabled("Install FUS"));
+    h.click("Install wireless stack");
+    assert!(h.shows_text("Your Flipper first restarts into recovery mode."));
     h.set_field(0, fw.join("radio.bin").to_str().unwrap());
     h.click("Cancel");
     h.settle();
     assert_eq!(h.app.stage(), &Stage::Ready);
     assert!(changes(&fake).is_empty(), "cancelled: no reboot");
-    h.click("Install wireless fw");
+    h.click("Install wireless stack");
     h.set_field(0, fw.join("radio.bin").to_str().unwrap());
     h.click("Install");
     h.wait("the end", |h| matches!(h.app.stage(), Stage::Finished { .. } | Stage::Error { .. }));
@@ -428,7 +428,7 @@ fn the_fus_install_from_the_running_firmware_writes_at_the_fus_address() {
     let fw = files(&h.dir.clone());
     let image = std::fs::read(fw.join("radio.bin")).unwrap();
     h.click("Developer");
-    h.click("Install FUS firmware");
+    h.click("Install FUS");
     h.set_field(0, fw.join("radio.bin").to_str().unwrap());
     h.click("Install");
     h.wait("the end", |h| matches!(h.app.stage(), Stage::Finished { .. } | Stage::Error { .. }));
@@ -466,7 +466,7 @@ fn the_legacy_update_goes_through_the_bootloader_after_its_dialog() {
     let (mut h, boot, fake, server) = legacy("legacy", running(), no_card(17));
     let before = server.requests.lock().unwrap().len();
     h.click("INSTALL");
-    assert!(h.shows("Update firmware?") && h.shows_text("There is no SD card in the device: the device restarts into recovery mode"));
+    assert!(h.shows("Update your Flipper?") && h.shows_text("There's no SD card in your Flipper, so it'll restart into recovery mode"));
     h.click("Cancel");
     h.settle();
     assert_eq!(server.requests.lock().unwrap().len(), before, "nothing fetched before the dialog is confirmed");
@@ -495,7 +495,7 @@ fn the_legacy_update_goes_through_the_bootloader_after_its_dialog() {
     let kept: Vec<_> = std::fs::read_dir(h.dir.join("data/argus/legacy-backups")).unwrap().collect();
     assert_eq!(kept.len(), 1, "the backup of /int is kept");
     h.settle();
-    assert!(h.shows("Success!"));
+    assert!(h.shows("Finished"));
 }
 
 #[test]
@@ -508,15 +508,31 @@ fn a_legacy_update_without_its_wireless_stack_is_a_partial_success() {
     h.click("Update");
     h.wait("the end", |h| matches!(h.app.stage(), Stage::Finished { .. } | Stage::Error { .. }));
     let Stage::Finished { warning: Some(w) } = h.app.stage().clone() else { panic!("{:?}", h.app.stage()) };
-    assert!(w.starts_with("updated, but the radio stack was not installed: "), "{w}");
+    assert!(w.starts_with("Updated, but couldn't install the wireless stack: "), "{w}");
     h.settle();
-    assert!(h.shows("Done, with a warning") && h.shows(&w));
-    assert!(h.shows("Operation has finished, but not all of it: see the warning."));
+    assert!(h.shows("Finished with a warning") && h.shows(&w));
+    assert!(h.shows("Finished, but not everything worked. See the warning."));
     h.click("LOGS");
     h.settle();
-    assert!(h.shows_text("the wireless stack 1.17.3 goes on (the device's: 1.9.3)"));
+    assert!(h.shows_text("The wireless stack 1.17.3 will be installed (your Flipper has: 1.9.3)"));
+    // the plan is not repeated as the result: the warning says what happened to the stack
+    assert!(h.shows_text("was installed and is starting.") && !h.shows_text("is starting. The wireless stack"));
     assert!(boot.finish().booted_firmware);
     assert!(changes(&fake).last().is_some_and(|c| c.starts_with("SystemRebootRequest mode 0")));
+}
+
+#[test]
+fn a_legacy_update_with_its_wireless_stack_says_it_was_installed() {
+    let (mut h, boot, _fake, _server) = legacy("legacy-stack", Faults { fus_model: true, ..Faults::default() }, no_card(9));
+    h.click("INSTALL");
+    h.click("Update");
+    h.wait("the end", |h| matches!(h.app.stage(), Stage::Finished { .. } | Stage::Error { .. }));
+    assert_eq!(h.app.stage(), &Stage::Finished { warning: None }, "{:?}", h.app.stage());
+    assert!(!boot.finish().fus_commands.is_empty(), "the stack is written");
+    h.settle();
+    h.click("LOGS");
+    h.settle();
+    assert!(h.shows_text("was installed and is starting. The wireless stack was installed too."));
 }
 
 /// A legacy update with this device while the server names no country: the warning at the end, the fake's changes and
@@ -540,16 +556,16 @@ fn a_legacy_update_without_a_country_brings_back_only_a_good_region_file() {
     let writes = |changes: &[String]| changes.iter().filter(|c| c.contains("StorageWriteRequest /int/.region_data")).count();
     // the backup's good one is what the device has
     let (w, changes, dump, _) = legacy_without_a_country("leg-nc1", running(), no_card(17).with_old_region_data());
-    assert!(w.contains("named no country") && w.contains("has the region data of the backup"), "{w}");
+    assert!(w.contains("didn't say which country") && w.contains("has the region data from the backup"), "{w}");
     assert_eq!((writes(&changes), region_line(&dump)), (1, region_with(REGION_FILE).as_deref()));
     // one without a country stays out and is named
     let device = no_card(17).with_region_file(REGION_FILE_WITHOUT_COUNTRY);
     let (w, changes, _, mut h) = legacy_without_a_country("leg-nc2", running(), device);
-    assert!(w.contains("the backup's names no country either") && w.contains("the bands built in for Europe and Russia"), "{w}");
+    assert!(w.contains("the backup has no country either") && w.contains("the bands built in for Europe and Russia"), "{w}");
     assert_eq!(writes(&changes), 0, "{changes:?}");
     h.click("LOGS");
     h.settle();
-    assert!(h.shows_text("/int/.region_data of the backup was left out"));
+    assert!(h.shows_text("Not restored from the backup: /int/.region_data"));
 }
 
 /// Two things to say at once, here with the longest texts: neither hides the other, nor CONTINUE.
@@ -557,7 +573,7 @@ fn a_legacy_update_without_a_country_brings_back_only_a_good_region_file() {
 fn a_legacy_update_without_wireless_stack_and_country_says_both() {
     let refused = Faults { fail_write_at: Some(0x080D_4000), ..running() };
     let (w, _, dump, _) = legacy_without_a_country("leg-both", refused, no_card(9).with_region(4));
-    assert!(w.contains("the radio stack was not installed: ") && w.contains("named no country"), "{w}");
+    assert!(w.contains("couldn't install the wireless stack: ") && w.contains("didn't say which country"), "{w}");
     assert_eq!(region_line(&dump), None);
 }
 
@@ -566,13 +582,13 @@ fn the_wireless_stack_install_needs_its_dialog() {
     let (mut h, boot, fw) = developer("dev-radio");
     h.settle();
     h.snapshot("developer");
-    h.click("Install wireless fw");
-    assert!(h.shows("Install wireless stack?") && h.shows("WARNING! This operation can break your Flipper!"));
+    h.click("Install wireless stack");
+    assert!(h.shows("Install wireless stack?") && h.shows("This can break your Flipper."));
     h.set_field(0, fw.join("radio.bin").to_str().unwrap());
     h.click("Cancel");
     h.settle();
     assert_eq!(h.app.stage(), &Stage::Ready);
-    h.click("Install wireless fw");
+    h.click("Install wireless stack");
     h.set_field(0, fw.join("radio.bin").to_str().unwrap());
     h.click("Install");
     h.wait("the end", |h| matches!(h.app.stage(), Stage::Finished { .. } | Stage::Error { .. }));
@@ -586,12 +602,12 @@ fn the_wireless_stack_install_needs_its_dialog() {
 fn the_fus_install_writes_at_the_fus_address_after_its_dialog() {
     let (mut h, boot, fw) = developer("dev-fus");
     let image = std::fs::read(fw.join("radio.bin")).unwrap();
-    h.click("Install FUS firmware");
+    h.click("Install FUS");
     assert!(h.shows("Install FUS?") && h.shows_text("0x080EC000"));
     h.set_field(0, fw.join("radio.bin").to_str().unwrap());
     h.click("Cancel");
     h.settle();
-    h.click("Install FUS firmware");
+    h.click("Install FUS");
     // an empty file is refused in the dialog
     let empty = h.dir.join("home/empty.bin");
     std::fs::write(&empty, b"").unwrap();

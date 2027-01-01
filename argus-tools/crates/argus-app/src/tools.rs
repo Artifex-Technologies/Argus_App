@@ -24,6 +24,8 @@ use flipper_rpc::transport::Transport;
 use flipper_rpc::{RpcError, Session};
 use serde_json::{json, Value};
 
+use crate::device::{count, not_opened, sentence, why};
+
 pub type Sess = Session<Box<dyn Transport>>;
 
 /// The firmware API the Qt app assumes until the device says (Argus firmware, Flipper Zero f7).
@@ -47,7 +49,7 @@ pub struct Dirs {
 }
 
 fn private_dir(p: &Path) -> Result<(), String> {
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(p).map_err(|e| format!("{}: {e}", p.display()))
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(p).map_err(|e| format!("Couldn't create {}: {}.", p.display(), why(&e)))
 }
 
 impl Dirs {
@@ -75,7 +77,7 @@ impl Dirs {
                 return Ok(dir);
             }
         }
-        Err(format!("cannot make a staging folder in {}", base.display()))
+        Err(format!("Couldn't create a temporary folder in {}.", base.display()))
     }
 }
 
@@ -113,7 +115,7 @@ pub struct Remote {
 }
 
 fn rpc(e: RpcError) -> String {
-    e.to_string()
+    crate::device::say(&e)
 }
 
 /// Every entry below `root` (`DeviceStorage::listTree`); no limit on the total, as the Qt app's.
@@ -133,7 +135,7 @@ fn read_file(s: &mut Sess, remote: &str, local: &Path, max: u64) -> Result<(), S
         .create_new(true)
         .mode(0o600)
         .open(local)
-        .map_err(|e| format!("{}: {e}", local.display()))?;
+        .map_err(|e| format!("Couldn't create {}: {}.", local.display(), why(&e)))?;
     let r = s.storage_read(remote, &mut f, max);
     if r.is_err() {
         let _ = std::fs::remove_file(local);
@@ -159,7 +161,7 @@ fn download_all(s: &mut Sess, list: &[String], root: &Path, status: &mut dyn FnM
 /// Makes `dir` and its parents on the card (`DeviceStorage::mkpath`); a file in the way is an error.
 fn mkpath(s: &mut Sess, dir: &str) -> Result<(), String> {
     if !paths::valid_device_path(dir) {
-        return Err(format!("not a path on the card: {dir}"));
+        return Err(format!("{dir} isn't a path on the SD card."));
     }
     let mut at = String::new();
     for (i, part) in dir.split('/').skip(1).enumerate() {
@@ -170,7 +172,7 @@ fn mkpath(s: &mut Sess, dir: &str) -> Result<(), String> {
         }
         match s.storage_stat(&at).map_err(rpc)? {
             Some(e) if e.kind == FileKind::Dir => {}
-            Some(_) => return Err(format!("{at} is a file")),
+            Some(_) => return Err(format!("There's a file named {at} in the way.")),
             None => s.storage_mkdir(&at).map_err(rpc)?,
         }
     }
@@ -193,14 +195,14 @@ fn write_all(s: &mut Sess, items: &[WriteItem], status: &mut dyn FnMut(String)) 
         status(format!("Writing {} ({} of {})", it.remote, i + 1, items.len()));
         let r = (|| {
             if !paths::valid_device_path(&it.remote) {
-                return Err("not writable".to_string());
+                return Err("this path can't be written.".to_string());
             }
             let data = crate::device::read_local(&it.local, MAX_WRITE)?;
             let parent = it.remote.rsplit_once('/').map(|(p, _)| p).unwrap_or("/ext");
-            mkpath(s, parent).map_err(|e| format!("cannot create the folder ({e})"))?;
+            mkpath(s, parent).map_err(|e| format!("couldn't create the folder. {e}"))?;
             s.storage_write(&it.remote, &data).map_err(rpc)?;
             if !it.md5.is_empty() && !s.storage_md5(&it.remote).map_err(rpc)?.eq_ignore_ascii_case(&it.md5) {
-                return Err("the card's copy does not match (MD5)".into());
+                return Err("the copy on the SD card is damaged. Try again.".into());
             }
             Ok(())
         })();
@@ -225,8 +227,14 @@ fn listing_of(entries: &[Remote], md5s: &std::collections::HashMap<String, Strin
     l
 }
 
+/// An argus-tools error in the app's words. The library's own text about a missing capture library names its command and
+/// goes out over the Sarina API, so the app says it itself.
 fn err(e: argus_tools::Error) -> String {
-    e.message
+    match e.code {
+        "no_index" => "There's no capture library yet. Select “Read from the SD card” or “Rebuild the library” first.".into(),
+        "io" if e.message.contains(" (os error") => sentence(e.message.split(" (os error").next().unwrap_or(&e.message)),
+        _ => sentence(&e.message),
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ apps
@@ -268,13 +276,16 @@ pub fn plan_install(s: &mut Sess, apps: &[AppEntry], force: bool, fw: &str) -> V
             reason: compat.map(|c| c.reason.clone()).unwrap_or_default(),
         };
         let refusal = if compat.is_some_and(|c| c.blocked) {
-            Some(format!("refused: {}", item.reason))
+            Some(item.reason.clone())
         } else if compat.map(|c| c.status) != Some(Status::Compatible) && !force {
-            Some(format!("not compatible with API {fw} ({}); tick Force to install anyway", compat.map(|c| c.code).unwrap_or("unknown")))
+            Some(format!(
+                "May not work with API {fw} ({}). Select “Install apps that may not load” to install it anyway.",
+                compat.map(|c| c.code).unwrap_or("unknown")
+            ))
         } else if !paths::valid_device_path(&remote) || !remote.to_ascii_lowercase().ends_with(".fap") {
-            Some("refused: not a path under /ext/apps".into())
+            Some("It can't be saved under /ext/apps.".into())
         } else if !a.stored.is_file() {
-            Some("refused: the extracted copy is missing".into())
+            Some("Its file is missing. Open the package again.".into())
         } else {
             None
         };
@@ -287,19 +298,28 @@ pub fn plan_install(s: &mut Sess, apps: &[AppEntry], force: bool, fw: &str) -> V
                     item.exists = true;
                     if e.kind == FileKind::Dir {
                         item.refused = true;
-                        item.reason = "refused: a folder has that name on the card".into();
+                        item.reason = "There's a folder with that name on the SD card.".into();
                     }
                 }
                 Ok(None) => {}
                 Err(e) => {
                     item.refused = true;
-                    item.reason = format!("cannot look at the card: {e}");
+                    item.reason = format!("Couldn't check the SD card. {}", rpc(e));
                 }
             }
         }
         plan.push(item);
     }
     plan
+}
+
+/// How a job that wrote files ended: `done`, and the first files it could not write.
+fn with_errors(done: String, verb: &str, errors: &[String]) -> Result<String, String> {
+    if errors.is_empty() {
+        return Ok(done);
+    }
+    let first: Vec<&str> = errors.iter().take(5).map(String::as_str).collect();
+    Err(format!("{done} Couldn't {verb} {}: {}", errors.len(), first.join(" ")))
 }
 
 /// `runInstall`: the plan's apps that are not refused, and of those on the card only the ticked ones.
@@ -316,13 +336,14 @@ pub fn install(s: &mut Sess, plan: &[PlanItem], status: &mut dyn FnMut(String)) 
         }
     }
     let (written, errors) = write_all(s, &todo, status);
-    let mut msg = format!("Installed {written}, kept {kept} existing, refused {refused}, failed {}", errors.len());
-    if !errors.is_empty() {
-        msg.push_str(": ");
-        msg.push_str(&errors.iter().take(5).cloned().collect::<Vec<_>>().join("; "));
-        return Err(msg);
+    let mut msg = format!("Installed {}.", count(written as u64, "app"));
+    if kept > 0 {
+        msg.push_str(&format!(" Kept {kept} already on the SD card."));
     }
-    Ok(msg)
+    if refused > 0 {
+        msg.push_str(&format!(" Left out {refused}."));
+    }
+    with_errors(msg, "install", &errors)
 }
 
 /// `runCheckup`: the card's `.fap` files read into a staging mirror, then `argus_tools::checkup`.
@@ -336,7 +357,7 @@ pub fn checkup(s: &mut Sess, dirs: &Dirs, fw: FirmwareApi, packages: &[String], 
         .map(|e| e.path)
         .collect();
     let failed = download_all(s, &faps, &staging, status);
-    status(format!("Reading {} app manifests…", faps.len()));
+    status(format!("Checking {}…", count(faps.len() as u64, "app")));
     let r = argus_tools::checkup::run(&staging, fw, packages, Some(&dirs.apps()), &mut |m| status(m.to_string())).map_err(err);
     let _ = std::fs::remove_dir_all(&staging);
     let mut v = r?;
@@ -369,7 +390,7 @@ pub fn rebuild(
         limbo::Source::Folder(Path::new(source))
     };
     if !dirs.limbo_socket.exists() {
-        return Err("Limbo is not running here (no agent socket); nothing was sent".into());
+        return Err("Couldn't connect to Limbo. Check that it's installed and its agent service is running. Nothing was sent.".into());
     }
     limbo::build(src, &o, &mut |m| status(m.to_string())).map_err(err)
 }
@@ -414,8 +435,8 @@ pub fn take_snapshot(s: &mut Sess, dirs: &Dirs, label: &str, fw: &str, status: &
     let snaps = open_store(dirs)?;
     let staging = dirs.staging("snapshot")?;
     let r = (|| {
-        status("Listing the card…".into());
-        let entries = list_tree(s, "/ext").map_err(|e| format!("cannot list the card: {e}"))?;
+        status("Reading the SD card…".into());
+        let entries = list_tree(s, "/ext").map_err(|e| format!("Couldn't read the SD card. {e}"))?;
         let listing = listing_of(&entries, &Default::default());
         let plan = snapshot::plan(&snaps, &listing, None).map_err(err)?;
         let mut download = plan.download.clone();
@@ -434,19 +455,19 @@ pub fn take_snapshot(s: &mut Sess, dirs: &Dirs, label: &str, fw: &str, status: &
         }
         let mirror = staging.join("card");
         let failed = download_all(s, &download, &mirror, status);
-        status("Storing the snapshot…".into());
+        status("Saving the snapshot…".into());
         let listing = listing_of(&entries, &md5s);
         let device = json!({"card": "Flipper", "firmware_api": fw});
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let snap = snapshot::create(&snaps, &listing, Some(&mirror), None, label, device, now).map_err(err)?;
         let unchanged = plan.verify_md5.len() - (download.len() - plan.download.len());
         Ok(format!(
-            "Snapshot {}: {} files, {} downloaded, {unchanged} confirmed unchanged by MD5, {} skipped{}",
+            "Snapshot {} has {}: {} downloaded, {unchanged} unchanged{}{}.",
             snap.id,
-            snap.files.len(),
+            count(snap.files.len() as u64, "file"),
             download.len() - failed,
-            snap.skipped.len(),
-            if failed > 0 { format!(" ({failed} could not be read)") } else { String::new() }
+            if snap.skipped.is_empty() { String::new() } else { format!(", {} left out", snap.skipped.len()) },
+            if failed > 0 { format!(" ({failed} couldn't be read)") } else { String::new() }
         ))
     })();
     let _ = std::fs::remove_dir_all(&staging);
@@ -460,8 +481,8 @@ pub fn diff_snapshots(dirs: &Dirs, from: &str, to: &str) -> Result<Diff, String>
 
 /// The card now, with the MD5s of the files a snapshot's sizes cannot tell apart.
 fn card_listing(s: &mut Sess, sizes: &std::collections::HashMap<String, u64>, status: &mut dyn FnMut(String)) -> Result<Listing, String> {
-    status("Listing the card…".into());
-    let entries = list_tree(s, "/ext").map_err(|e| format!("cannot list the card: {e}"))?;
+    status("Reading the SD card…".into());
+    let entries = list_tree(s, "/ext").map_err(|e| format!("Couldn't read the SD card. {e}"))?;
     let md5s = md5s_of(s, &entries, |e| sizes.get(&e.path) == Some(&e.size), status);
     Ok(listing_of(&entries, &md5s))
 }
@@ -478,7 +499,7 @@ pub fn diff_with_card(s: &mut Sess, dirs: &Dirs, id: &str, status: &mut dyn FnMu
 /// `planRestore`: what restoring `path` (or everything) from snapshot `id` would do to the card as it is now.
 pub fn plan_restore(s: &mut Sess, dirs: &Dirs, id: &str, path: &str, status: &mut dyn FnMut(String)) -> Result<RestorePlan, String> {
     if !path.is_empty() && !paths::valid_device_path(path) {
-        return Err(format!("not a path on the card: {path}"));
+        return Err(format!("{path} isn't a path on the SD card."));
     }
     let snaps = open_store(dirs)?;
     let snap = snaps.load(id).map_err(err)?;
@@ -500,20 +521,14 @@ pub fn restore(s: &mut Sess, plan: &RestorePlan, status: &mut dyn FnMut(String))
         .map(|i| WriteItem { local: PathBuf::from(&i.local), remote: i.remote.clone(), md5: i.md5.clone() })
         .collect();
     let (written, errors) = write_all(s, &items, status);
-    let mut msg = format!("Restored {written} file(s) from {}, {} failed", plan.snapshot, errors.len());
-    if !errors.is_empty() {
-        msg.push_str(": ");
-        msg.push_str(&errors.iter().take(5).cloned().collect::<Vec<_>>().join("; "));
-        return Err(msg);
-    }
-    Ok(msg)
+    with_errors(format!("Restored {} from {}.", count(written as u64, "file"), plan.snapshot), "restore", &errors)
 }
 
 pub fn delete_snapshot(dirs: &Dirs, id: &str) -> Result<String, String> {
     let snaps = open_store(dirs)?;
     snaps.delete(id).map_err(err)?;
     let (_, freed) = snaps.gc().map_err(err)?;
-    Ok(format!("Deleted {id}; freed {freed} bytes"))
+    Ok(format!("Deleted {id} and freed {}.", crate::app::size_text(freed)))
 }
 
 // ------------------------------------------------------------------------------------------------ captures
@@ -525,7 +540,7 @@ pub fn read_captures(s: &mut Sess, dirs: &Dirs, status: &mut dyn FnMut(String)) 
     private_dir(&mirror)?;
     let mut list = Vec::new();
     for (folder, suffix) in CAPTURE_FOLDERS {
-        status(format!("Listing {folder}…"));
+        status(format!("Looking in {folder}…"));
         for e in list_tree(s, folder).unwrap_or_default() {
             let parts: Vec<&str> = e.path.split('/').collect();
             if !e.dir
@@ -540,12 +555,12 @@ pub fn read_captures(s: &mut Sess, dirs: &Dirs, status: &mut dyn FnMut(String)) 
     }
     let failed = download_all(s, &list, &mirror, status);
     let read = format!(
-        "Read {} capture file(s) from the card{}",
-        list.len() - failed,
-        if failed > 0 { format!(", {failed} failed") } else { String::new() }
+        "Read {} from the SD card{}.",
+        count((list.len() - failed) as u64, "capture"),
+        if failed > 0 { format!(", but couldn't read {failed}") } else { String::new() }
     );
     let indexed = index(dirs)?;
-    Ok(format!("{read}; {indexed}"))
+    Ok(format!("{read} {indexed}"))
 }
 
 /// `buildCaptureLibrary`: the snapshots, the card's mirror and the console's pulls.
@@ -564,7 +579,7 @@ pub fn index(dirs: &Dirs) -> Result<String, String> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let idx = b.finish(now);
     lib.save_index(&idx).map_err(err)?;
-    Ok(format!("The library holds {} capture(s)", idx.captures.len()))
+    Ok(format!("The library has {}.", count(idx.captures.len() as u64, "capture")))
 }
 
 fn library(dirs: &Dirs) -> Result<(Library, capture::Index), String> {
@@ -601,12 +616,12 @@ pub fn dupes(dirs: &Dirs) -> Result<Vec<DupeGroup>, String> {
 
 /// Package files are read through the same checks as everything else the app reads (a regular file).
 pub fn check_package(path: &Path) -> Result<(), String> {
-    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !f.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
+    let mut f = std::fs::File::open(path).map_err(|e| not_opened(path, &e))?;
+    if !f.metadata().map_err(|e| not_opened(path, &e))?.is_file() {
+        return Err(format!("{} isn't a normal file.", path.display()));
     }
     let mut first = [0u8; 1];
-    f.read(&mut first).map_err(|e| format!("{}: {e}", path.display()))?;
+    f.read(&mut first).map_err(|e| not_opened(path, &e))?;
     Ok(())
 }
 
@@ -708,10 +723,10 @@ impl State {
                         let compatible =
                             rep.apps.iter().filter(|a| a.compat.as_ref().is_some_and(|c| c.status == Status::Compatible)).count();
                         self.message = Some(Ok(format!(
-                            "{} apps in the package, {compatible} compatible with API {}{}",
-                            rep.apps.len(),
+                            "{} in the package, {compatible} compatible with API {}{}",
+                            count(rep.apps.len() as u64, "app"),
                             rep.firmware_api.clone().unwrap_or_default(),
-                            if rep.incomplete { " (incomplete: a limit was hit)" } else { "" }
+                            if rep.incomplete { ". The package is too large, so some may be missing." } else { "" }
                         )));
                         self.picked = rep.apps.iter().map(|a| a.compat.as_ref().is_some_and(|c| c.status == Status::Compatible)).collect();
                         self.report = Some(rep);
@@ -724,7 +739,7 @@ impl State {
                     let refused = p.iter().filter(|i| i.refused).count();
                     let existing = p.iter().filter(|i| !i.refused && i.exists).count();
                     self.message = Some(Ok(format!(
-                        "{} new, {existing} already on the card (asks before overwriting), {refused} refused",
+                        "{} new, {existing} already on the SD card, {refused} can't be installed",
                         p.len() - refused - existing
                     )));
                     self.plan = p;
@@ -734,8 +749,8 @@ impl State {
             Reply::Checkup(r) => match r {
                 Ok(v) => {
                     self.message = Some(Ok(format!(
-                        "{} apps on the card: {} will not load on API {}, {} unknown",
-                        v["apps"].as_array().map_or(0, Vec::len),
+                        "{} on the SD card: {} won't load on API {}, {} unknown",
+                        count(v["apps"].as_array().map_or(0, Vec::len) as u64, "app"),
                         v["incompatible"],
                         v["firmware_api"].as_str().unwrap_or_default(),
                         v["unknown"]
@@ -746,7 +761,7 @@ impl State {
             },
             Reply::Rebuild(r) => match r {
                 Ok(b) => {
-                    self.message = Some(Ok(format!("Built {} app(s) in Limbo", b.faps.len())));
+                    self.message = Some(Ok(format!("Built {} in Limbo", count(b.faps.len() as u64, "app"))));
                     self.built = Some(b);
                 }
                 Err(e) => self.message = Some(Err(e)),
@@ -777,8 +792,10 @@ impl State {
             Reply::RestorePlan(r) => match r {
                 Ok(p) => {
                     self.message = Some(Ok(format!(
-                        "Restoring would create {} and overwrite {} file(s); {} already match",
-                        p.creates, p.overwrites, p.same
+                        "A restore creates {} and replaces {}. {} already match.",
+                        count(p.creates as u64, "file"),
+                        p.overwrites,
+                        p.same
                     )));
                     self.restore = Some(p);
                 }
@@ -797,7 +814,10 @@ impl State {
             },
             Reply::Dupes(r) => match r {
                 Ok(g) => {
-                    self.message = Some(Ok(format!("{} group(s) of duplicates", g.len())));
+                    self.message = Some(Ok(match g.len() {
+                        0 => "No duplicates found".into(),
+                        n => format!("{} of duplicates", count(n as u64, "group")),
+                    }));
                     self.dupes = Some(g);
                 }
                 Err(e) => self.message = Some(Err(e)),
@@ -812,7 +832,7 @@ impl State {
 pub fn parse_tags(text: &str) -> Result<Vec<String>, String> {
     let tags: Vec<String> = text.split([',', ' ']).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).collect();
     if let Some(bad) = tags.iter().find(|t| !capture::valid_tag(t)) {
-        return Err(format!("not a tag: {bad}"));
+        return Err(format!("“{bad}” can't be a tag. Use up to 32 lowercase letters, digits, and _ - ."));
     }
     Ok(tags)
 }

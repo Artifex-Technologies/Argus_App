@@ -26,6 +26,7 @@ use flipper_rpc::transport::{SerialTransport, Transport};
 use flipper_rpc::{RpcError, Session};
 use flipper_updates::region::Region;
 
+use crate::app::size_text;
 use crate::discovery::{Found, Kind};
 
 /// After a reboot, factory reset or update the device leaves; this long is waited for it to go.
@@ -143,15 +144,19 @@ pub enum Op {
 impl Op {
     pub fn title(self) -> &'static str {
         match self {
-            Op::Backup => "Creating Backup",
-            Op::Restore => "Restoring Backup",
-            Op::Erase => "Performing Factory Reset",
-            Op::Update => "Updating your device",
-            Op::Repair => "Repairing your device",
+            Op::Backup => "Backing up your Flipper",
+            Op::Restore => "Restoring your Flipper",
+            Op::Erase => "Erasing your Flipper",
+            Op::Update => "Updating your Flipper",
+            Op::Repair => "Repairing your Flipper",
             Op::Exit => "Leaving recovery mode",
             Op::Radio => "Installing the wireless stack",
             Op::Fus => "Installing the FUS",
-            Op::Pull | Op::Push | Op::Mkdir | Op::Remove | Op::Rename => "File operation in progress",
+            Op::Pull => "Downloading",
+            Op::Push => "Uploading",
+            Op::Mkdir => "Creating the folder",
+            Op::Remove => "Deleting",
+            Op::Rename => "Renaming",
             Op::Captures => "Pulling captures",
         }
     }
@@ -303,34 +308,98 @@ pub fn open(found: &Found, timeout: Duration) -> Result<Box<dyn Transport>, Stri
     use std::os::unix::fs::FileTypeExt;
     match &found.kind {
         Kind::Serial(p) => {
-            let ft = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.file_type();
+            let ft = std::fs::metadata(p).map_err(|e| not_opened(p, &e))?.file_type();
             if !ft.is_char_device() {
-                return Err(format!("{} is not a serial device", p.display()));
+                return Err(format!("{} isn't a serial port.", p.display()));
             }
-            Ok(Box::new(SerialTransport::open(p, timeout).map_err(|e| format!("{}: {e}", p.display()))?))
+            Ok(Box::new(SerialTransport::open(p, timeout).map_err(|e| not_opened(p, &e))?))
         }
         Kind::Socket(p) => {
-            let ft = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.file_type();
+            let ft = std::fs::metadata(p).map_err(|e| not_opened(p, &e))?.file_type();
             if !ft.is_socket() {
-                return Err(format!("{} is not a socket", p.display()));
+                return Err(format!("{} isn't a socket.", p.display()));
             }
-            Ok(Box::new(std::os::unix::net::UnixStream::connect(p).map_err(|e| format!("{}: {e}", p.display()))?))
+            Ok(Box::new(std::os::unix::net::UnixStream::connect(p).map_err(|e| not_opened(p, &e))?))
         }
-        Kind::RecoveryUsb(_) | Kind::RecoverySocket(_) => Err("a device in recovery mode has no RPC session".into()),
+        Kind::RecoveryUsb(_) | Kind::RecoverySocket(_) => Err("Your Flipper is in recovery mode. Repair it from the Actions tab.".into()),
+    }
+}
+
+/// "1 file", "3 files".
+pub fn count(n: u64, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// Why a local file could not be used, without the system's error number.
+pub fn why(e: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    match e.kind() {
+        ErrorKind::NotFound => "there's no such file or folder".into(),
+        ErrorKind::PermissionDenied => "you don't have permission".into(),
+        ErrorKind::AlreadyExists => "it's already there".into(),
+        ErrorKind::StorageFull => "your disk is full".into(),
+        _ => {
+            let text = e.to_string();
+            text.split(" (os error").next().unwrap_or(&text).to_string()
+        }
+    }
+}
+
+pub fn not_opened(path: &Path, e: &std::io::Error) -> String {
+    format!("Couldn't open {}: {}.", path.display(), why(e))
+}
+
+/// A library's error ("not a complete gzip stream") as a sentence of its own. A path or an address at its start keeps its
+/// first letter.
+pub fn sentence(text: &str) -> String {
+    let plain = text.split(' ').next().is_some_and(|w| w.chars().all(|c| c.is_ascii_alphabetic() || c == '-'));
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| if plain { c.to_ascii_uppercase() } else { c });
+    let end = if text.ends_with(['.', '!', '?']) { "" } else { "." };
+    first.into_iter().chain(chars).chain(end.chars()).collect()
+}
+
+/// What went wrong on the device, in the app's words. The error's own text stays as it is for the event log and the
+/// Sarina API, which the C++ app writes the same way.
+pub fn say(e: &RpcError) -> String {
+    use flipper_rpc::proto::pb::CommandStatus::*;
+    match e {
+        RpcError::Io(e) => format!("The connection to your Flipper was lost: {}.", why(e)),
+        RpcError::Timeout(_) => "Your Flipper isn't responding.".into(),
+        RpcError::Closed(_) | RpcError::Broken => "The connection to your Flipper was lost.".into(),
+        RpcError::Handshake(_) => "Your Flipper didn't answer as expected. Unplug it, plug it in again, and try again.".into(),
+        RpcError::Device(s) => match s {
+            Error => "Your Flipper reported an error, but not which one.".into(),
+            ErrorNotImplemented | ErrorStorageNotImplemented => "The firmware on your Flipper doesn't support this.".into(),
+            ErrorBusy => "Your Flipper is busy. Try again in a moment.".into(),
+            ErrorContinuousCommandInterrupted => "The transfer was interrupted.".into(),
+            ErrorStorageNotReady => "The storage isn't ready. Check the SD card.".into(),
+            ErrorStorageExist => "There's already a file or folder with that name.".into(),
+            ErrorStorageNotExist => "There's no such file or folder on your Flipper.".into(),
+            ErrorStorageDenied => "Your Flipper doesn't allow that for this file or folder.".into(),
+            ErrorStorageInvalidName => "Your Flipper doesn't accept that name.".into(),
+            ErrorStorageAlreadyOpen => "The file or folder is in use on your Flipper.".into(),
+            ErrorStorageDirNotEmpty => "The folder isn't empty.".into(),
+            ErrorAppSystemLocked => "An app is open on your Flipper. Close it and try again.".into(),
+            other => format!("Your Flipper reported an error: {}.", flipper_rpc::session::status_text(*other)),
+        },
+        RpcError::UnknownStatus(n) => format!("Your Flipper reported an unknown error ({n})."),
+        RpcError::Frame(_) | RpcError::Unexpected(_) => format!("Your Flipper sent something unexpected: {e}."),
+        RpcError::Limit(m) | RpcError::Invalid(m) | RpcError::Local(m) => sentence(m),
     }
 }
 
 /// A local file to send: a regular file (a FIFO or device would hang or never end), at most `max` bytes.
 pub fn read_local(path: &Path, max: u64) -> Result<Vec<u8>, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let meta = std::fs::metadata(path).map_err(|e| not_opened(path, &e))?;
     if !meta.is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
+        return Err(format!("{} isn't a normal file.", path.display()));
     }
     if meta.len() > max {
-        return Err(format!("{} is larger than {max} bytes", path.display()));
+        return Err(format!("{} is too large. Files here can be up to {}.", path.display(), size_text(max)));
     }
     let mut data = Vec::new();
-    std::fs::File::open(path).and_then(|f| f.take(max + 1).read_to_end(&mut data)).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::File::open(path).and_then(|f| f.take(max + 1).read_to_end(&mut data)).map_err(|e| not_opened(path, &e))?;
     Ok(data)
 }
 
@@ -338,13 +407,13 @@ pub fn read_local(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 /// not `.` or `..`.
 pub fn valid_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name == "." || name == ".." {
-        return Err("Give a name.".into());
+        return Err("Enter a name.".into());
     }
     if !name.bytes().all(|b| (0x20..0x7f).contains(&b)) || name.contains('/') || name.contains('\\') {
-        return Err("Names on the device are printable ASCII without / or \\.".into());
+        return Err("Use only English letters, digits, spaces, and symbols other than / and \\.".into());
     }
     if name.len() > 255 {
-        return Err("The name is longer than 255 characters.".into());
+        return Err("Use a name with up to 255 characters.".into());
     }
     Ok(())
 }
@@ -373,11 +442,11 @@ fn run(found: Found, timeout: Duration, rx: Receiver<Cmd>, tx: Sender<Event>, br
     };
     let mut s = match Session::start(io, timeout) {
         Ok(s) => s,
-        Err(e) => return send(Event::Failed(e.to_string())),
+        Err(e) => return send(Event::Failed(say(&e))),
     };
     match read_info(&mut s) {
         Ok(info) => send(Event::Connected(info)),
-        Err(e) => return send(Event::Failed(format!("Failed to read the device information: {e}"))),
+        Err(e) => return send(Event::Failed(format!("Couldn't read the information on your Flipper. {}", say(&e)))),
     }
     let mut want_stream = false;
     let mut streaming = false;
@@ -474,19 +543,26 @@ fn done_with(op: Op, r: Result<String, String>, warning: Option<String>) -> Opti
 /// The warning when nobody named a country and no region data was written: `so` says what the device has now.
 fn no_country(so: &str) -> String {
     format!(
-        "The update server named no country, so {so}. To name one: argus-cli --country CC region .region_data (CC: two letters, \
-         such as DE), then upload that file to Internal Flash (type its path: Browse hides it) and restart the device."
+        "The update server didn't say which country you're in, so {so}. To choose one, run argus-cli --country CC region \
+         .region_data (CC: two letters, such as DE), upload that file to Internal flash by typing its path, and restart your \
+         Flipper."
     )
 }
 
 /// What a restore leaves out of this backup, and why.
 fn left_out(archive: &BackupArchive) -> Option<String> {
-    (!archive.left_out.is_empty()).then(|| format!("{} of the backup was left out: {}", archive.left_out.join(", "), assets::NO_COUNTRY))
+    (!archive.left_out.is_empty()).then(|| {
+        format!(
+            "Not restored from the backup: {}. It names no country your Flipper can use, and \
+             that could make your Flipper crash every time it starts.",
+            archive.left_out.join(", ")
+        )
+    })
 }
 
 /// Runs one command; returns the event to send and, when the device leaves after it, why.
 fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>>, waker: &Waker) -> (Option<Event>, Option<String>) {
-    let err = |e: RpcError| e.to_string();
+    let err = |e: RpcError| say(&e);
     match cmd {
         Cmd::Refresh => match read_info(s) {
             Ok(i) => (Some(Event::Info(i)), None),
@@ -498,23 +574,30 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
         }
         Cmd::Pull { remote, local } => {
             let r = s.pull(&remote, &local, &flipper_rpc::transfer::Limits::default()).map_err(err).map(|r| {
-                let refused = if r.refused.is_empty() { String::new() } else { format!(", {} names refused", r.refused.len()) };
-                format!("Downloaded {} file(s), {} bytes, to {}{refused}", r.files, r.bytes, local.display())
+                let refused = match r.refused.len() {
+                    0 => String::new(),
+                    n => format!(". Left out {} with a name that can't be saved", count(n as u64, "item")),
+                };
+                format!("Downloaded {} ({}) to {}{refused}", count(r.files, "file"), size_text(r.bytes), local.display())
             });
             (done(Op::Pull, r), None)
         }
         Cmd::Push { local, remote_dir } => {
             let r = (|| {
-                let name = local.file_name().and_then(|n| n.to_str()).ok_or("the file name is not UTF-8")?.to_string();
+                let name = local
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or("The name of this file can't be used. Rename it and try again.")?
+                    .to_string();
                 valid_name(&name)?;
                 let data = read_local(&local, flipper_rpc::write::MAX_WRITE as u64)?;
                 let remote = join(&remote_dir, &name);
                 s.storage_write(&remote, &data).map_err(err)?;
-                Ok(format!("Uploaded {name} ({} bytes) to {remote_dir}", data.len()))
+                Ok(format!("Uploaded {name} ({}) to {remote_dir}", size_text(data.len() as u64)))
             })();
             (done(Op::Push, r), None)
         }
-        Cmd::Mkdir(path) => (done(Op::Mkdir, s.storage_mkdir(&path).map_err(err).map(|_| format!("Made {path}"))), None),
+        Cmd::Mkdir(path) => (done(Op::Mkdir, s.storage_mkdir(&path).map_err(err).map(|_| format!("Created {path}"))), None),
         Cmd::Remove { path, recursive } => {
             (done(Op::Remove, s.storage_remove(&path, recursive).map_err(err).map(|_| format!("Deleted {path}"))), None)
         }
@@ -525,14 +608,14 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
             let r = s
                 .backup(&out, &flipper_rpc::transfer::Limits::backup(), now_secs())
                 .map_err(err)
-                .map(|r| format!("Backed up {} file(s) in {} folder(s), {} bytes, to {}", r.files, r.dirs, r.bytes, out.display()));
+                .map(|r| format!("Backed up {} ({}) to {}", count(r.files, "file"), size_text(r.bytes), out.display()));
             (done(Op::Backup, r), None)
         }
         Cmd::Restore(file) => {
             // checked whole before anything is sent; a refused archive changes nothing on the device
-            let archive = match std::fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display())).and_then(|f| {
+            let archive = match std::fs::File::open(&file).map_err(|e| not_opened(&file, &e)).and_then(|f| {
                 flipper_rpc::restore::read_backup(std::io::BufReader::new(f), &flipper_rpc::restore::ArchiveLimits::default())
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| format!("This backup can't be used: {}.", e.0))
             }) {
                 Ok(a) => a,
                 Err(e) => return (done(Op::Restore, Err(e)), None),
@@ -541,18 +624,27 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
                 Ok(r) => {
                     // as the C++ app: the device restarts to load the restored settings
                     let rebooted = s.system_reboot(flipper_rpc::write::RebootMode::Os);
-                    let summary = format!("Restored {} file(s), {} bytes", r.files, r.bytes);
+                    let summary = format!("Restored {} ({})", count(r.files, "file"), size_text(r.bytes));
                     match rebooted {
                         Ok(()) => (done_with(Op::Restore, Ok(summary), left_out(&archive)), Some("the device restarts".into())),
-                        Err(e) => (done(Op::Restore, Err(format!("{summary}, but the restart failed: {e}"))), None),
+                        Err(e) => (
+                            done(
+                                Op::Restore,
+                                Err(format!(
+                                    "{summary}, but your Flipper couldn't restart. {} Restart it to use the restored settings.",
+                                    say(&e)
+                                )),
+                            ),
+                            None,
+                        ),
                     }
                 }
-                Err(e) => (done(Op::Restore, Err(e.to_string())), None),
+                Err(e) => (done(Op::Restore, Err(say(&e))), None),
             }
         }
         Cmd::Erase => match s.factory_reset() {
-            Ok(()) => (done(Op::Erase, Ok("The device is erased and restarts".into())), Some("the device restarts".into())),
-            Err(e) => (done(Op::Erase, Err(e.to_string())), None),
+            Ok(()) => (done(Op::Erase, Ok("Your Flipper was erased and is restarting".into())), Some("the device restarts".into())),
+            Err(e) => (done(Op::Erase, Err(say(&e))), None),
         },
         Cmd::Update(job) => {
             // as the C++ FullUpdateOperation: the region data first; a failure there is reported and the update goes on
@@ -560,41 +652,45 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
             let mut warning = None;
             match &job.region {
                 None => {}
-                Some(Ok(Region::NoCountry)) => warning = Some(no_country("the device keeps the region data it has")),
+                Some(Ok(Region::NoCountry)) => warning = Some(no_country("your Flipper keeps the region data it has")),
                 Some(Ok(Region::Data(d))) => {
                     if let Err(e) = s.storage_write(assets::REGION_DATA_PATH, &d.bytes) {
                         if !matches!(e, RpcError::Device(_)) {
-                            return (done(Op::Update, Err(e.to_string())), None);
+                            return (done(Op::Update, Err(say(&e))), None);
                         }
-                        notes.push(format!("the region data was not written: {e}"));
+                        notes.push(format!("Couldn't write the region data. {}", say(&e)));
                     }
                 }
-                Some(Err(e)) => notes.push(format!("the region data was not written: {e}")),
+                Some(Err(e)) => notes.push(format!("Couldn't get the region data. {e}")),
             }
             match s.update(&job.package) {
                 Ok(r) => {
                     let mut summary = format!(
-                        "Sent {} file(s) ({} bytes, {} already there); the device's updater takes over",
-                        r.files_sent, r.bytes, r.files_kept
+                        "Sent {} ({}, {} already there). Your Flipper is installing the update.",
+                        count(r.files_sent, "file"),
+                        size_text(r.bytes),
+                        r.files_kept
                     );
                     for n in notes {
-                        summary.push_str("; ");
+                        summary.push(' ');
                         summary.push_str(&n);
                     }
                     (done_with(Op::Update, Ok(summary), warning), Some("the device restarts into its updater".into()))
                 }
-                Err(e) => (done(Op::Update, Err(e.to_string())), None),
+                Err(e) => (done(Op::Update, Err(say(&e))), None),
             }
         }
         Cmd::Finish(job) => {
             let FinishJob { op, finish, region, net } = *job;
-            let after = if op == Op::Repair { "after the repair" } else { "after the update" };
             let region_data = match (region, finish.region_data) {
                 (0, _) => None,
                 (_, Some(r)) => Some(r),
                 (_, None) => match net.region() {
                     Ok(r) => Some(r),
-                    Err(e) => return (done(op, Err(format!("{after}, the region data: {e}; nothing was changed on the firmware"))), None),
+                    Err(e) => {
+                        let text = format!("The firmware was installed, but not the region data and the files on the SD card. {e}");
+                        return (done(op, Err(text)), None);
+                    }
                 },
             };
             let restore = finish.restore.as_ref();
@@ -603,14 +699,16 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
                 Some(Region::Data(d)) => (Some(d.bytes.as_slice()), None),
                 // the job is done all the same
                 Some(Region::NoCountry) if restore.is_some_and(BackupArchive::has_region_data) => {
-                    (None, Some(no_country("the device has the region data of the backup")))
+                    (None, Some(no_country("your Flipper has the region data from the backup")))
                 }
                 Some(Region::NoCountry) => {
                     let without = assets::without_region_data(region);
                     let so = if restore.and_then(left_out).is_some() {
-                        format!("no region data was written (the backup's names no country either): unless the device still has some, {without}")
+                        format!(
+                            "no region data was written (the backup has no country either). If your Flipper has none from before, {without}"
+                        )
                     } else {
-                        format!("no region data was written: unless the device still has some from before, {without}")
+                        format!("no region data was written. If your Flipper has none from before, {without}")
                     };
                     (None, Some(no_country(&so)))
                 }
@@ -618,33 +716,39 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
             match s.finish_install(&finish.bundle, bytes, restore) {
                 Ok((r, restored)) => {
                     let summary = format!(
-                        "On the firmware: {} file(s) of the resources written ({} bytes, {} removed){}{}, then a restart{}",
-                        r.files_written,
-                        r.bytes,
+                        "Copied {} to the SD card ({}, {} removed){}{}, then restarted your Flipper{}",
+                        count(r.files_written as u64, "file"),
+                        size_text(r.bytes),
                         r.removed,
-                        restored.map(|x| format!(", /int restored ({} file(s))", x.files)).unwrap_or_default(),
-                        if bytes.is_some() { ", the region data written" } else { "" },
-                        restore.and_then(left_out).map(|l| format!("; {l}")).unwrap_or_default()
+                        restored.map(|x| format!(", restored the internal flash ({})", count(x.files, "file"))).unwrap_or_default(),
+                        if bytes.is_some() { ", wrote the region data" } else { "" },
+                        restore.and_then(left_out).map(|l| format!(". {l}")).unwrap_or_default()
                     );
                     (done_with(op, Ok(summary), warning), Some("the device restarts".into()))
                 }
-                Err(e) => (done(op, Err(format!("{after}, on the firmware: {e}"))), None),
+                Err(e) => (done(op, Err(format!("The firmware was installed, but the steps after it didn't finish. {}", say(&e)))), None),
             }
         }
         Cmd::ToBootloader { op, backup } => {
             if let Some(out) = &backup {
                 if let Some(dir) = out.parent() {
                     if let Err(e) = std::fs::create_dir_all(dir) {
-                        return (done(op, Err(format!("{}: {e}; nothing was changed on the device", dir.display()))), None);
+                        return (
+                            done(op, Err(format!("Couldn't create {}: {}. Nothing was changed on your Flipper.", dir.display(), why(&e)))),
+                            None,
+                        );
                     }
                 }
                 if let Err(e) = s.backup(out, &flipper_rpc::transfer::Limits::backup(), now_secs()) {
-                    return (done(op, Err(format!("The backup of /int: {e}; nothing was changed on the device"))), None);
+                    return (
+                        done(op, Err(format!("Couldn't back up the internal flash. {} Nothing was changed on your Flipper.", say(&e)))),
+                        None,
+                    );
                 }
             }
             match s.system_reboot(flipper_rpc::write::RebootMode::Dfu) {
                 Ok(()) => (None, Some("the device restarts into its bootloader".into())),
-                Err(e) => (done(op, Err(format!("Starting recovery mode: {e}"))), None),
+                Err(e) => (done(op, Err(format!("Couldn't restart your Flipper into recovery mode. {}", say(&e)))), None),
             }
         }
         Cmd::Captures { request, notes } => {
@@ -667,6 +771,20 @@ fn handle<T: Transport>(s: &mut Session<T>, cmd: Cmd, bridge: &Arc<Mutex<Bridge>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_are_sentences_a_person_can_act_on() {
+        let status = |s| say(&RpcError::Device(s));
+        use flipper_rpc::proto::pb::CommandStatus;
+        assert_eq!(status(CommandStatus::ErrorStorageExist), "There's already a file or folder with that name.");
+        assert_eq!(status(CommandStatus::ErrorInvalidParameters), "Your Flipper reported an error: Invalid parameters.");
+        assert_eq!(say(&RpcError::Timeout("the prompt")), "Your Flipper isn't responding.");
+        assert_eq!(say(&RpcError::Limit("the image is empty".into())), "The image is empty.");
+        // a path keeps its first letter, and a sentence its own period
+        assert_eq!(sentence("badge.nfc isn't a normal file."), "badge.nfc isn't a normal file.");
+        assert_eq!(why(&std::io::Error::from_raw_os_error(21)), "Is a directory");
+        assert_eq!((count(1, "file"), count(0, "file")), ("1 file".into(), "0 files".into()));
+    }
 
     #[test]
     fn device_information_reads_both_key_styles() {

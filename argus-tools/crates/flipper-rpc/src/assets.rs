@@ -407,15 +407,14 @@ impl<T: Transport> Session<T> {
 pub const REGION_DATA_PATH: &str = "/int/.region_data";
 
 /// Why a region file is refused, or left out of a restore.
-pub const NO_COUNTRY: &str =
-    "no country can be read from it that the Flipper's firmware could use, and it can crash at every start on such region data";
+pub const NO_COUNTRY: &str = "it has no country your Flipper can use, and that could make your Flipper crash every time it starts";
 
 /// Refuses a region file without a country. The firmware takes the country from `/int/.region_data` without looking
 /// whether it is there (`region_load_file` in applications/services/region/region.c), crashes and restarts at every start
 /// until the file is deleted from the card. Bytes that are no region data have no country either.
 pub(crate) fn check_region_data(path: &str, data: &[u8]) -> Result<(), RpcError> {
     if is_region_file(path) && !Region::decode(data).is_ok_and(|r| usable_country(&r.country_code)) {
-        return Err(RpcError::Invalid(format!("{path} is not written: {NO_COUNTRY}")));
+        return Err(RpcError::Invalid(format!("{path} wasn't written: {NO_COUNTRY}")));
     }
     Ok(())
 }
@@ -442,9 +441,9 @@ pub(crate) fn is_region_file(path: &str) -> bool {
 pub fn without_region_data(region: u32) -> &'static str {
     match region {
         1 => "it uses the bands built in for Europe and Russia",
-        2 => "it uses the bands built in for the USA, Canada and Australia",
+        2 => "it uses the bands built in for the USA, Canada, and Australia",
         3 => "it uses the bands built in for Japan",
-        _ => "its Sub-GHz app does not open and it sends on no frequency",
+        _ => "its Sub-GHz app won't open and it can't send on any frequency",
     }
 }
 

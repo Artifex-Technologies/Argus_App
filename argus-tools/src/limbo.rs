@@ -72,7 +72,7 @@ fn skip_entry(name: &str, is_dir: bool) -> bool {
 /// files only (symlinks and specials are left out and listed), owner 0, mode 0644, mtime 0.
 pub fn pack_source(dir: &Path) -> Result<Packed> {
     if !dir.join("application.fam").is_file() {
-        return Err(Error::new("no_manifest", "the folder has no application.fam; choose the app's own folder"));
+        return Err(Error::new("no_manifest", "This folder has no application.fam. Choose the app's own folder."));
     }
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     let mut skipped = Vec::new();
@@ -103,7 +103,10 @@ pub fn pack_source(dir: &Path) -> Result<Packed> {
                 skipped.push(format!("{path_rel}: not a regular file"));
             }
             if raw > MAX_SOURCE_BYTES || files.len() > MAX_SOURCE_FILES {
-                return Err(Error::new("source_too_big", "the folder is too big to be one Flipper app's source"));
+                return Err(Error::new(
+                    "source_too_big",
+                    "This folder is too big to be the source of one Flipper app. Choose the app's own folder.",
+                ));
             }
         }
     }
@@ -143,7 +146,7 @@ pub fn bundle(tgz: &[u8]) -> Result<Vec<u8>> {
         return Err(Error::new(
             "bundle_too_big",
             format!(
-                "the compressed source is {} KiB; Limbo carries at most {} KiB into a sealed guest. Remove assets the build does not need, or see argus-tools/limbo/README.md",
+                "The compressed source is {} KiB, and the limit for a build in Limbo is {} KiB. Remove files the build doesn't need, or see argus-tools/limbo/README.md.",
                 tgz.len() / 1024,
                 MAX_BUNDLE / 1024
             ),
@@ -191,13 +194,13 @@ const ERR_MARK: &str = "ARGUS-ERROR";
 /// is single-quoted on top of that.
 pub fn fetch_command(url: &str, git_ref: Option<&str>, subdir: &str) -> Result<String> {
     if !valid_git_url(url) {
-        return Err(Error::new("bad_url", "give an https:// git URL (letters, digits and ._~/- only)"));
+        return Err(Error::new("bad_url", "Enter an https:// git URL with only letters, digits, and ._~/-"));
     }
     if git_ref.is_some_and(|r| !valid_ref(r)) {
-        return Err(Error::new("bad_ref", "a branch or tag name is letters, digits and ._/- only"));
+        return Err(Error::new("bad_ref", "A branch or tag name can only have letters, digits, and ._/-"));
     }
     if !valid_subdir(subdir) {
-        return Err(Error::new("bad_subdir", "the app folder is a relative path inside the repository"));
+        return Err(Error::new("bad_subdir", "The app folder has to be a path inside the repository that doesn't start with /."));
     }
     let branch = git_ref.map(|r| format!("--branch '{r}' ")).unwrap_or_default();
     let dir = if subdir.is_empty() { ".".to_string() } else { format!("'{subdir}'") };
@@ -250,15 +253,15 @@ fn blocks(stdout: &str, begin: &str, end: &str, max: usize) -> Result<Vec<(Vec<S
                 break;
             }
             if payload.len() > max * 4 / 3 + 8 {
-                return Err(Error::new("output_too_big", "the guest sent more than Argus accepts"));
+                return Err(Error::new("output_too_big", "The build sent back too much data."));
             }
             payload.push_str(l.trim());
         }
         let data = base64::engine::general_purpose::STANDARD
             .decode(payload.as_bytes())
-            .map_err(|_| Error::new("bad_output", "the guest's output is not valid base64"))?;
+            .map_err(|_| Error::new("bad_output", "The result of the build can't be read (not valid base64)."))?;
         if data.len() > max {
-            return Err(Error::new("output_too_big", "the guest sent more than Argus accepts"));
+            return Err(Error::new("output_too_big", "The build sent back too much data."));
         }
         out.push((words, data));
     }
@@ -268,17 +271,17 @@ fn blocks(stdout: &str, begin: &str, end: &str, max: usize) -> Result<Vec<(Vec<S
 /// The source .tgz from a fetch run, checked against the SHA-256 the guest printed.
 pub fn parse_fetch_output(stdout: &str) -> Result<Vec<u8>> {
     if let Some((code, _)) = guest_error(stdout) {
-        return Err(Error::new("fetch_failed", format!("the guest reported {code}")));
+        return Err(Error::new("fetch_failed", format!("Couldn't download the source. Limbo reported: {code}")));
     }
     let b = blocks(stdout, SRC_BEGIN, SRC_END, 4 << 20)?;
     let [(words, data)] = b.as_slice() else {
-        return Err(Error::new("bad_output", "the fetch run did not return exactly one source archive"));
+        return Err(Error::new("bad_output", "The download didn't return exactly one source archive."));
     };
     if words.first().map(String::as_str) != Some(crate::sha256_hex(data).as_str()) {
-        return Err(Error::new("hash_mismatch", "the source archive does not match the hash the guest printed"));
+        return Err(Error::new("hash_mismatch", "The downloaded source is damaged. Its hash doesn't match."));
     }
     if !data.starts_with(&[0x1f, 0x8b]) {
-        return Err(Error::new("bad_output", "the source archive is not gzip"));
+        return Err(Error::new("bad_output", "The downloaded source isn't a gzip archive."));
     }
     Ok(data.clone())
 }
@@ -298,12 +301,12 @@ pub struct BuiltFap {
 pub fn parse_build_output(stdout: &str, fw: &FirmwareApi, out_dir: &Path) -> Result<Vec<BuiltFap>> {
     if let Some((code, more)) = guest_error(stdout) {
         let msg = match code.as_str() {
-            "sdk_missing" => format!("the build guest's image has no ufbt SDK for API {more}; see argus-tools/limbo/README.md"),
-            "build_failed" => "ufbt build failed; the build log is in the run's stderr".to_string(),
-            "no_fap" => "the build produced no .fap".to_string(),
-            "bad_source" => "the guest could not unpack the source".to_string(),
-            "no_manifest" => "the source has no application.fam".to_string(),
-            other => format!("the guest reported {other}"),
+            "sdk_missing" => format!("The build image has no ufbt SDK for API {more}. See argus-tools/limbo/README.md."),
+            "build_failed" => "Couldn't build the app. The build log is in the error output (stderr) of the run in Limbo.".to_string(),
+            "no_fap" => "The build didn't create a .fap file.".to_string(),
+            "bad_source" => "Couldn't unpack the source for the build.".to_string(),
+            "no_manifest" => "The source has no application.fam. Choose the app's own folder.".to_string(),
+            other => format!("Couldn't build the app. Limbo reported: {other}"),
         };
         return Err(Error::new("build_failed", msg));
     }
@@ -314,7 +317,7 @@ pub fn parse_build_output(stdout: &str, fw: &FirmwareApi, out_dir: &Path) -> Res
         let name = words.first().cloned().unwrap_or_default();
         let sha = crate::sha256_hex(&data);
         if words.get(1) != Some(&sha) {
-            return Err(Error::new("hash_mismatch", format!("{name}: the file does not match the hash the guest printed")));
+            return Err(Error::new("hash_mismatch", format!("The built file {name} is damaged. Its hash doesn't match.")));
         }
         let stored = out_dir.join(format!("{sha}.fap"));
         crate::store::write_atomic(&stored, &data)?;
@@ -327,7 +330,7 @@ pub fn parse_build_output(stdout: &str, fw: &FirmwareApi, out_dir: &Path) -> Res
         out.push(BuiltFap { file_name, sha256: sha, size: data.len(), stored, manifest, compat });
     }
     if out.is_empty() {
-        return Err(Error::new("no_fap", "the build run returned no .fap"));
+        return Err(Error::new("no_fap", "The build didn't return a .fap file."));
     }
     Ok(out)
 }
@@ -354,16 +357,20 @@ fn dechunk(body: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut rest = body;
     loop {
-        let nl = rest.windows(2).position(|w| w == b"\r\n").ok_or_else(|| Error::new("bad_http", "bad chunked body"))?;
-        let size_text = std::str::from_utf8(&rest[..nl]).map_err(|_| Error::new("bad_http", "bad chunk size"))?;
+        let nl = rest
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or_else(|| Error::new("bad_http", "Couldn't read the answer from Limbo (bad chunked body)."))?;
+        let size_text = std::str::from_utf8(&rest[..nl])
+            .map_err(|_| Error::new("bad_http", "Couldn't read the answer from Limbo (bad chunk size)."))?;
         let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("").trim(), 16)
-            .map_err(|_| Error::new("bad_http", "bad chunk size"))?;
+            .map_err(|_| Error::new("bad_http", "Couldn't read the answer from Limbo (bad chunk size)."))?;
         rest = &rest[nl + 2..];
         if size == 0 {
             return Ok(out);
         }
         if rest.len() < size + 2 {
-            return Err(Error::new("bad_http", "chunk cut short"));
+            return Err(Error::new("bad_http", "Couldn't read the answer from Limbo (chunk cut short)."));
         }
         out.extend_from_slice(&rest[..size]);
         rest = &rest[size + 2..];
@@ -372,14 +379,17 @@ fn dechunk(body: &[u8]) -> Result<Vec<u8>> {
 
 /// Split a raw HTTP/1.1 response into (status, body).
 pub fn parse_response(raw: &[u8]) -> Result<(u16, Vec<u8>)> {
-    let end = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| Error::new("bad_http", "no header end"))?;
+    let end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| Error::new("bad_http", "Couldn't read the answer from Limbo (no header end)."))?;
     let head = String::from_utf8_lossy(&raw[..end]);
     let mut lines = head.split("\r\n");
     let status: u16 = lines
         .next()
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|s| s.parse().ok())
-        .ok_or_else(|| Error::new("bad_http", "no status line"))?;
+        .ok_or_else(|| Error::new("bad_http", "Couldn't read the answer from Limbo (no status line)."))?;
     let chunked = lines.any(|l| {
         let l = l.to_ascii_lowercase();
         l.starts_with("transfer-encoding:") && l.contains("chunked")
@@ -400,7 +410,7 @@ impl Client {
             Error::new(
                 "limbo_unreachable",
                 format!(
-                    "cannot reach Limbo at {} ({e}); is limbo serve running and are you in the limbo-agent group?",
+                    "Couldn't connect to Limbo at {} ({e}). Check that limbo serve is running and that you're in the limbo-agent group.",
                     self.socket.display()
                 ),
             )
@@ -415,7 +425,7 @@ impl Client {
         let mut raw = Vec::new();
         s.take(MAX_RESPONSE as u64 + 1).read_to_end(&mut raw)?;
         if raw.len() > MAX_RESPONSE {
-            return Err(Error::new("bad_http", "Limbo's answer is too large"));
+            return Err(Error::new("bad_http", "The answer from Limbo is too large."));
         }
         let (status, body) = parse_response(&raw)?;
         let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -424,13 +434,13 @@ impl Client {
 
     #[cfg(not(unix))]
     fn request(&self, _: &str, _: &str, _: Option<&Value>) -> Result<(u16, Value)> {
-        Err(Error::new("unsupported", "Limbo runs on Linux only"))
+        Err(Error::new("unsupported", "Limbo is only available on Linux."))
     }
 
     fn fail(v: &Value, status: u16) -> Error {
         let code = v.get("code").and_then(Value::as_str).unwrap_or("limbo_error").to_string();
-        let msg = v.get("error").and_then(Value::as_str).map(String::from).unwrap_or(format!("Limbo answered HTTP {status}"));
-        Error::new("limbo_refused", format!("{code}: {}", crate::display_text(msg.as_bytes(), 400)))
+        let msg = v.get("error").and_then(Value::as_str).map(String::from).unwrap_or(format!("HTTP status {status}"));
+        Error::new("limbo_refused", format!("Limbo reported {code}: {}", crate::display_text(msg.as_bytes(), 400)))
     }
 
     pub fn profiles(&self) -> Result<Value> {
@@ -454,7 +464,7 @@ impl Client {
             .and_then(Value::as_str)
             .filter(|id| id.len() <= 16 && id.chars().all(|c| c.is_ascii_alphanumeric()))
             .map(String::from)
-            .ok_or_else(|| Error::new("bad_http", "Limbo did not return a run id"))
+            .ok_or_else(|| Error::new("bad_http", "The answer from Limbo has no run ID."))
     }
 
     pub fn get(&self, id: &str) -> Result<RunResult> {
@@ -484,9 +494,12 @@ impl Client {
                 return Ok(r);
             }
             if t0.elapsed() > limit {
-                return Err(Error::new("timeout", format!("run {id} is still running after {} s", limit.as_secs())));
+                return Err(Error::new(
+                    "timeout",
+                    format!("The build isn't finished after {} seconds. Run {id} is still going.", limit.as_secs()),
+                ));
             }
-            progress(&format!("run {id} running ({} s)", t0.elapsed().as_secs()));
+            progress(&format!("Waiting for run {id} ({} s)…", t0.elapsed().as_secs()));
             std::thread::sleep(poll);
         }
     }
@@ -525,7 +538,11 @@ fn ran_ok(r: &RunResult, what: &str) -> Result<()> {
     }
     Err(Error::new(
         "run_failed",
-        format!("the {what} run ended {} {}", r.status, crate::display_text(format!("{} {}", r.code, r.error).trim().as_bytes(), 400)),
+        format!(
+            "The {what} run ended early: {} {}",
+            r.status,
+            crate::display_text(format!("{} {}", r.code, r.error).trim().as_bytes(), 400)
+        ),
     ))
 }
 
@@ -533,27 +550,30 @@ pub fn build(src: Source, o: &BuildOptions, progress: &mut dyn FnMut(&str)) -> R
     let client = Client::new(o.socket);
     let (tgz, label, fetch_run) = match src {
         Source::Folder(dir) => {
-            progress("packing the source folder");
+            progress("Packing the source folder…");
             let p = pack_source(dir)?;
             (p.tgz, crate::display_text(dir.to_string_lossy().as_bytes(), 300), None)
         }
         Source::Git { url, git_ref, subdir } => {
             let cmd = fetch_command(url, git_ref, subdir)?;
-            progress("starting the fetch guest (git clone)");
+            progress("Downloading the source (git clone)…");
             let id = client.start(o.fetch_profile, &cmd, o.timeout.min(600), None)?;
             let r = client.wait(&id, o.poll, Duration::from_secs(o.timeout as u64 + 900), progress)?;
             if let Some((code, _)) = guest_error(&r.stdout) {
-                return Err(Error::new("fetch_failed", format!("the fetch guest reported {code}")));
+                return Err(Error::new("fetch_failed", format!("Couldn't download the source. Limbo reported: {code}")));
             }
             ran_ok(&r, "fetch")?;
             if r.exit_code != Some(0) {
-                return Err(Error::new("fetch_failed", format!("git clone failed: {}", crate::display_text(r.stderr.as_bytes(), 400))));
+                return Err(Error::new(
+                    "fetch_failed",
+                    format!("Couldn't download the source with git: {}", crate::display_text(r.stderr.as_bytes(), 400)),
+                ));
             }
             (parse_fetch_output(&r.stdout)?, url.to_string(), Some(id))
         }
     };
     let b = bundle(&tgz)?;
-    progress("starting the build guest (ufbt build, no network)");
+    progress("Building without network access (ufbt build)…");
     let id = client.start(o.build_profile, &build_command(&o.fw), o.timeout, Some(&b))?;
     let r = client.wait(&id, o.poll, Duration::from_secs(o.timeout as u64 + 900), progress)?;
     let log_tail = crate::display_log(r.stderr.as_bytes(), 20_000);
@@ -562,7 +582,7 @@ pub fn build(src: Source, o: &BuildOptions, progress: &mut dyn FnMut(&str)) -> R
     }
     let faps = parse_build_output(&r.stdout, &o.fw, o.out_dir).map_err(|e| {
         if r.truncated {
-            Error::new(e.code, format!("{} (the run's output was cut at the profile's max_output_bytes)", e.message))
+            Error::new(e.code, format!("{} The output was cut off at the profile's max_output_bytes.", e.message))
         } else {
             e
         }

@@ -201,8 +201,8 @@ fn the_pictures_in_docs_are_taken() {
     h.settle();
 
     h.click("Files");
-    h.wait("the storages", |h| h.has("SD Card"));
-    h.double_click("SD Card");
+    h.wait("the storages", |h| h.has("SD card"));
+    h.double_click("SD card");
     h.wait("the card", |h| h.has("infrared"));
     h.double_click("infrared");
     h.wait("the remotes", |h| h.has("Living_room_TV.ir"));
@@ -211,12 +211,12 @@ fn the_pictures_in_docs_are_taken() {
 
     h.click("TOOLS");
     h.click("Check-up");
-    h.click("Check the apps on the card");
+    h.click("Check the apps on the SD card");
     done(&mut h);
     picture(&mut h, "apps");
 
     h.click("Captures");
-    h.click("Read from the card");
+    h.click("Read from the SD card");
     done(&mut h);
     for (name, tags) in [
         ("Locker_key", "home"),

@@ -35,7 +35,7 @@ fn without_a_device_it_waits() {
     let mut h = Harness::new(&dir, vec![], Options::default());
     h.settle();
     assert!(h.shows("Connect your Flipper Zero"));
-    assert!(h.shows("Waiting for devices ..."));
+    assert!(h.shows("Waiting for a Flipper…"));
     h.snapshot("no-device");
 }
 
@@ -52,8 +52,7 @@ fn it_connects_reads_the_device_and_changes_nothing() {
     let (mut h, fake) = connected("home", FakeFlipper { screen_frames: 1, ..FakeFlipper::standard() });
     h.wait("the live screen", |h| h.has("Open the screen"));
     h.settle();
-    for text in
-        ["Connected", "socket flipper.sock", "ARG-1.5.1r2", "9/11/26", "94% Free", "Installed", "12.f7b9c6", "1.17.3 Lite", "Ready."]
+    for text in ["Connected", "socket flipper.sock", "ARG-1.5.1r2", "9/11/26", "94% free", "Installed", "12.f7b9c6", "1.17.3 Lite", "Ready"]
     {
         assert!(h.shows(text), "{text} is shown");
     }
@@ -74,7 +73,7 @@ fn the_screen_opens_full_size_and_the_keypad_sends_qflippers_inputs() {
     h.wait("the live screen", |h| h.has("Open the screen"));
     h.click("Open the screen");
     h.settle();
-    assert!(h.has("Save Screenshot"));
+    assert!(h.has("Save screenshot"));
     h.snapshot("screen");
 
     // a click: press, short, release
@@ -127,12 +126,12 @@ fn a_screenshot_is_saved_only_after_its_dialog() {
     h.click("Open the screen");
     h.settle();
     let out = h.dir.join("home/shot.png");
-    h.click("Save Screenshot");
+    h.click("Save screenshot");
     h.set_field(0, out.to_str().unwrap());
     h.click("Cancel");
     h.settle();
     assert!(!out.exists());
-    h.click("Save Screenshot");
+    h.click("Save screenshot");
     h.set_field(0, out.to_str().unwrap());
     h.click("Save");
     h.settle();
@@ -146,9 +145,9 @@ fn a_device_that_leaves_is_waited_for_again() {
     // the fake never prints its prompt: the connection fails and the app says so
     let fake = Fake::start(&dir, FakeFlipper { fault: flipper_fake::Fault::NoPrompt, ..FakeFlipper::standard() });
     let mut h = Harness::new(&dir, vec![socket_device(&fake.sock)], Options::default());
-    h.wait("the error", |h| h.shows("Cannot Connect"));
+    h.wait("the error", |h| h.shows("Couldn't connect"));
     h.settle();
-    assert!(h.shows("Cannot Connect"));
+    assert!(h.shows("Couldn't connect"));
     h.click("Back");
     h.settle();
     // not connected to by itself again (it failed); it is offered instead

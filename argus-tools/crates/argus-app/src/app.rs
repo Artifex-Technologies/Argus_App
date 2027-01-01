@@ -279,6 +279,9 @@ struct Pending {
     since: Option<f64>,
 }
 
+const NO_DEVICE: &str = "No Flipper is connected.";
+const NOT_READY: &str = "This isn't ready yet. Try again in a moment.";
+
 /// How long the device may take to come back after a repair (the CLIs wait as long for the chip).
 const COME_BACK: f64 = 30.0;
 
@@ -469,13 +472,15 @@ impl ArgusApp {
         let since = *p.since.get_or_insert(now);
         if now - since > COME_BACK {
             let op = p.op;
+            // a legacy update backs up the internal flash first, but not on the firmware Flipper shipped with
+            let kept = p.finish.as_ref().is_some_and(|f| f.restore.is_some());
             self.pending = None;
-            let again = if op == Op::Repair { "repair it once more" } else { "repair it (the backup of /int is kept)" };
+            let backup = if kept { " The backup of its internal flash was kept." } else { "" };
             self.stage = Stage::Error {
                 title: error_title(op).into(),
                 text: format!(
-                    "The firmware is written, but the device did not come back within {COME_BACK} s: the databases are not \
-                     installed. Connect it again and {again}."
+                    "The firmware was installed, but your Flipper didn't come back within {COME_BACK} seconds, so the databases \
+                     aren't installed. Connect it again and repair it.{backup}"
                 ),
             };
             return;
@@ -502,7 +507,7 @@ impl ArgusApp {
             self.to_boot = None;
             self.stage = Stage::Error {
                 title: error_title(op).into(),
-                text: format!("The device did not come back in recovery mode within {COME_BACK} s; nothing was written to the chip."),
+                text: format!("Your Flipper didn't come back in recovery mode within {COME_BACK} seconds. Nothing was installed."),
             };
             return;
         }
@@ -517,10 +522,10 @@ impl ArgusApp {
         self.current = Some(f.clone());
         let started = match self.waker.clone() {
             Some(w) => crate::recovery::start(f.kind, self.cfg.recovery_poll, job, self.rec_tx.clone(), w),
-            None => Err("Not ready yet.".into()),
+            None => Err(NOT_READY.into()),
         };
         if let Err(e) = started {
-            self.stage = Stage::Error { title: error_title(op).into(), text: format!("{e} The device is in recovery mode now.") };
+            self.stage = Stage::Error { title: error_title(op).into(), text: format!("{e} Your Flipper is in recovery mode now.") };
         }
     }
 
@@ -649,8 +654,8 @@ impl ArgusApp {
                             self.send(Cmd::Update(job));
                         } else {
                             self.stage = Stage::Error {
-                                title: "Update Failed".into(),
-                                text: "The device left before the update could start.".into(),
+                                title: error_title(Op::Update).into(),
+                                text: "Your Flipper was disconnected before the update could start.".into(),
                             };
                         }
                     }
@@ -661,7 +666,7 @@ impl ArgusApp {
                     }
                     match (r, &self.worker) {
                         (Ok(files), Some(_)) => {
-                            self.logline(format!("The legacy update: {}", files.radio_note));
+                            self.logline(files.radio_note.clone());
                             let info = self.info.clone().unwrap_or_default();
                             // as the C++ app: no backup of /int for the firmware Flipper shipped with
                             let backup = (info.firmware_version != firmware::SHIPPED_VERSION)
@@ -675,16 +680,16 @@ impl ArgusApp {
                         }
                         (Ok(_), None) => {
                             self.stage = Stage::Error {
-                                title: "Update Failed".into(),
-                                text: "The device left before the update could start.".into(),
+                                title: error_title(Op::Update).into(),
+                                text: "Your Flipper was disconnected before the update could start.".into(),
                             };
                         }
-                        (Err(e), _) => self.stage = Stage::Error { title: "Update Failed".into(), text: e },
+                        (Err(e), _) => self.stage = Stage::Error { title: error_title(Op::Update).into(), text: e },
                     }
                 }
                 NetEvent::UpdateReady(Err(e)) => {
                     if self.stage == Stage::Busy(Op::Update) {
-                        self.stage = Stage::Error { title: "Update Failed".into(), text: e };
+                        self.stage = Stage::Error { title: error_title(Op::Update).into(), text: e };
                     }
                 }
             }
@@ -769,7 +774,7 @@ impl ArgusApp {
                     }
                     (Err(e), false) => {
                         self.logline(format!("{}: {e}", op.title()));
-                        self.note = Some(format!("Failed: {e}"));
+                        self.note = Some(format!("{}. {e}", error_title(op)));
                     }
                 }
                 if matches!(op, Op::Push | Op::Mkdir | Op::Remove | Op::Rename) {
@@ -800,8 +805,10 @@ impl ArgusApp {
                 self.directory = DirState::Unknown;
                 if matches!(self.stage, Stage::Ready | Stage::Streaming | Stage::Connecting | Stage::Busy(_)) {
                     if let Stage::Busy(op) = self.stage {
-                        self.stage =
-                            Stage::Error { title: error_title(op).into(), text: format!("The device left during the operation: {why}") };
+                        self.stage = Stage::Error {
+                            title: error_title(op).into(),
+                            text: "The connection to your Flipper was lost. Connect it again, then try again.".into(),
+                        };
                     } else {
                         self.stage = Stage::Waiting;
                         self.current = None;
@@ -818,7 +825,7 @@ impl ArgusApp {
                     return;
                 }
                 self.failed = self.current.take();
-                self.stage = Stage::Error { title: "Cannot Connect".into(), text: why };
+                self.stage = Stage::Error { title: "Couldn't connect".into(), text: why };
             }
         }
     }
@@ -862,12 +869,17 @@ impl ArgusApp {
         let mut warning = firmware::fork_warning(&info);
         // as the C++ FlipperZero::fullUpdate: without SD card (or with an old protobuf) through the bootloader
         let action = if firmware::is_legacy_update(&info) {
-            let why =
-                if info.sd_present { "The device's firmware is too old for its updater" } else { "There is no SD card in the device" };
-            let legacy = format!(
-                "{why}: the device restarts into recovery mode and the firmware is written there (the legacy update). /int is \
-                 backed up first and put back afterwards."
-            );
+            let why = if info.sd_present {
+                "Your Flipper can't update itself from firmware this old"
+            } else {
+                "There's no SD card in your Flipper"
+            };
+            let backup = if info.firmware_version == firmware::SHIPPED_VERSION {
+                "Its internal flash isn't backed up."
+            } else {
+                "Its internal flash is backed up first and restored afterwards."
+            };
+            let legacy = format!("{why}, so it'll restart into recovery mode for the update. {backup}");
             warning = Some(match warning {
                 Some(fork) => format!("{fork}\n{legacy}"),
                 None => legacy,
@@ -877,8 +889,8 @@ impl ArgusApp {
             Action::Update(PackageSource::Server { channel })
         };
         self.open_dialog(Dialog {
-            title: "Update firmware?".into(),
-            message: format!("New firmware {label} will be installed"),
+            title: "Update your Flipper?".into(),
+            message: format!("{label} will be installed on your Flipper."),
             warning,
             confirm: "Update".into(),
             danger: false,
@@ -893,10 +905,10 @@ impl ArgusApp {
         let stamp = stamp();
         let d = match &action {
             Action::Backup => Dialog {
-                title: "Backup device?".into(),
-                message: "Device settings will be backed up".into(),
+                title: "Back up your Flipper?".into(),
+                message: "Its internal flash will be saved to a file.".into(),
                 warning: None,
-                confirm: "Backup".into(),
+                confirm: "Back up".into(),
                 danger: false,
                 fields: vec![save_field("Save to", home.join(format!("{}-backup-{stamp}.tgz", self.device_name())))],
                 action,
@@ -904,7 +916,7 @@ impl ArgusApp {
             },
             Action::Restore => Dialog {
                 title: "Restore backup?".into(),
-                message: "Device settings will be restored from the selected backup".into(),
+                message: "The files in the backup will be written to your Flipper, and it'll restart.".into(),
                 warning: None,
                 confirm: "Restore".into(),
                 danger: false,
@@ -913,8 +925,8 @@ impl ArgusApp {
                 error: None,
             },
             Action::Erase => Dialog {
-                title: "Erase device?".into(),
-                message: "Device settings will be fully erased".into(),
+                title: "Erase your Flipper?".into(),
+                message: "Your settings and progress will be deleted. You can't undo this.".into(),
                 warning: None,
                 confirm: "Erase".into(),
                 danger: true,
@@ -924,7 +936,7 @@ impl ArgusApp {
             },
             Action::InstallFile => Dialog {
                 title: "Install from file?".into(),
-                message: "Firmware from an update package (.tgz) will be installed".into(),
+                message: "The firmware from an update package (.tgz) will be installed.".into(),
                 warning: self.info.as_ref().and_then(firmware::fork_warning),
                 confirm: "Install".into(),
                 danger: false,
@@ -934,7 +946,7 @@ impl ArgusApp {
             },
             Action::Upload { dir } => Dialog {
                 title: "Upload a file?".into(),
-                message: format!("The file will be written to {}", shown_path(dir)),
+                message: format!("The file will be copied to {}.", shown_path(dir).trim_end_matches('/')),
                 warning: None,
                 confirm: "Upload".into(),
                 danger: false,
@@ -943,18 +955,18 @@ impl ArgusApp {
                 error: None,
             },
             Action::Mkdir { dir } => Dialog {
-                title: "New folder?".into(),
-                message: format!("A folder will be made in {}", shown_path(dir)),
+                title: "Create a folder?".into(),
+                message: format!("The folder will be created in {}.", shown_path(dir).trim_end_matches('/')),
                 warning: None,
                 confirm: "Create".into(),
                 danger: false,
-                fields: vec![Field { label: "Name".into(), value: "New Folder".into(), kind: FieldKind::Text }],
+                fields: vec![Field { label: "Name".into(), value: "New folder".into(), kind: FieldKind::Text }],
                 action,
                 error: None,
             },
             Action::Rename { old, .. } => Dialog {
-                title: format!("Rename \"{old}\"?"),
-                message: "The new name".into(),
+                title: format!("Rename “{old}”?"),
+                message: "Enter a new name.".into(),
                 warning: None,
                 confirm: "Rename".into(),
                 danger: false,
@@ -962,9 +974,9 @@ impl ArgusApp {
                 action,
                 error: None,
             },
-            Action::Delete { path, .. } => Dialog {
-                title: format!("Delete \"{}\"?", path.rsplit('/').next().unwrap_or(path)),
-                message: "This action cannot be undone.".into(),
+            Action::Delete { path, dir } => Dialog {
+                title: format!("Delete “{}”?", path.rsplit('/').next().unwrap_or(path)),
+                message: if *dir { "Everything in it will be deleted too. You can't undo this." } else { "You can't undo this." }.into(),
                 warning: None,
                 confirm: "Delete".into(),
                 danger: true,
@@ -974,7 +986,7 @@ impl ArgusApp {
             },
             Action::Download { remote } => Dialog {
                 title: "Download?".into(),
-                message: format!("{} will be copied to this computer", shown_path(remote)),
+                message: format!("{} will be copied to your computer.", shown_path(remote).trim_end_matches('/')),
                 warning: None,
                 confirm: "Download".into(),
                 danger: false,
@@ -984,7 +996,7 @@ impl ArgusApp {
             },
             Action::SaveScreenshot => Dialog {
                 title: "Save screenshot?".into(),
-                message: "The screen will be saved as a PNG picture".into(),
+                message: "The screen will be saved as a PNG picture.".into(),
                 warning: None,
                 confirm: "Save".into(),
                 danger: false,
@@ -993,11 +1005,11 @@ impl ArgusApp {
                 error: None,
             },
             Action::Repair => Dialog {
-                title: "Repair Device?".into(),
+                title: "Repair your Flipper?".into(),
                 message: format!(
-                    "The latest firmware of the {} channel will be downloaded from the update server and installed, with \
-                     the wireless stack and the option bytes; then the databases go onto the SD card and the device \
-                     restarts. Recovery may erase your progress and settings.",
+                    "The latest firmware from the {} channel will be downloaded and installed, with the wireless stack and \
+                     the option bytes. Then the databases are copied to the SD card, and your Flipper restarts. This may \
+                     erase your progress and settings.",
                     self.settings.update_channel
                 ),
                 warning: None,
@@ -1009,9 +1021,9 @@ impl ArgusApp {
             },
             Action::RepairFiles => Dialog {
                 title: "Repair from files?".into(),
-                message: "The firmware from these files will be installed, the option bytes corrected, and the wireless stack \
-                          installed when an image is given; with the resources, they then go onto the SD card and the device \
-                          restarts. Recovery may erase your progress and settings."
+                message: "The firmware will be installed and the option bytes corrected. A wireless stack image is installed \
+                          too if you add one. Resources are copied to the SD card, and your Flipper restarts. This may \
+                          erase your progress and settings."
                     .into(),
                 warning: None,
                 confirm: "Repair".into(),
@@ -1027,11 +1039,8 @@ impl ArgusApp {
             },
             Action::InstallRadio => Dialog {
                 title: "Install wireless stack?".into(),
-                message: "WARNING! This operation can break your Flipper!".into(),
-                warning: Some(format!(
-                    "{}The image goes below the secure flash start and the FUS installs it; the chip then starts its firmware.",
-                    self.restarts_first()
-                )),
+                message: "This can break your Flipper.".into(),
+                warning: Some(format!("{}The FUS installs the image, then your Flipper starts again.", self.restarts_first())),
                 confirm: "Install".into(),
                 danger: true,
                 fields: vec![field("Wireless stack image (.bin)", home.join(""))],
@@ -1040,9 +1049,9 @@ impl ArgusApp {
             },
             Action::InstallFus => Dialog {
                 title: "Install FUS?".into(),
-                message: "LAST WARNING! This will invalidate your encryption keys! Please reconsider.".into(),
+                message: "You'll lose the encryption keys on your Flipper.".into(),
                 warning: Some(format!(
-                    "{}The image is written at 0x{:08X} and the FUS upgrades itself from it.",
+                    "{}The image is written at 0x{:08X}, and the FUS updates itself from it.",
                     self.restarts_first(),
                     flipper_dfu::recovery::FUS_ADDRESS
                 )),
@@ -1054,7 +1063,7 @@ impl ArgusApp {
             },
             Action::ExitRecovery => Dialog {
                 title: "Leave recovery mode?".into(),
-                message: "The chip leaves its bootloader and starts its firmware".into(),
+                message: "Your Flipper will start its firmware.".into(),
                 warning: None,
                 confirm: "Leave".into(),
                 danger: false,
@@ -1073,7 +1082,7 @@ impl ArgusApp {
         if self.recovery() {
             ""
         } else {
-            "The device first restarts into recovery mode. "
+            "Your Flipper first restarts into recovery mode. "
         }
     }
 
@@ -1083,14 +1092,14 @@ impl ArgusApp {
         let path = |i: usize| -> Result<PathBuf, String> {
             let v = value(i);
             if v.is_empty() || v.ends_with('/') {
-                return Err("Name a file.".into());
+                return Err("Choose a file.".into());
             }
             Ok(PathBuf::from(v))
         };
         let new_path = |i: usize| -> Result<PathBuf, String> {
             let p = path(i)?;
             if std::fs::symlink_metadata(&p).is_ok() {
-                return Err(format!("{} exists already.", p.display()));
+                return Err(format!("{} already exists. Choose another name.", p.display()));
             }
             Ok(p)
         };
@@ -1117,24 +1126,24 @@ impl ArgusApp {
                 }
             }
             Action::LegacyUpdate { channel } => {
-                let kind = self.current.as_ref().map(|f| f.kind.clone()).ok_or("No device.")?;
+                let kind = self.current.as_ref().map(|f| f.kind.clone()).ok_or(NO_DEVICE)?;
                 if let Some(why) = crate::recovery::unreachable_from_firmware(&kind) {
                     return Err(why);
                 }
-                let info = self.info.clone().ok_or("No device.")?;
-                let waker = self.waker.clone().ok_or("Not ready yet.")?;
+                let info = self.info.clone().ok_or(NO_DEVICE)?;
+                let waker = self.waker.clone().ok_or(NOT_READY)?;
                 self.big(Op::Update);
                 // every file fetched and checked (and the region data made) before the device is touched
                 self.cfg.net.prepare_legacy(channel, &info, self.net_tx.clone(), waker);
             }
             Action::InstallRadio | Action::InstallFus if !self.recovery() => {
                 // from the running firmware: a reboot into the bootloader first, then the same steps there
-                let kind = self.current.as_ref().map(|f| f.kind.clone()).ok_or("No device.")?;
+                let kind = self.current.as_ref().map(|f| f.kind.clone()).ok_or(NO_DEVICE)?;
                 if let Some(why) = crate::recovery::unreachable_from_firmware(&kind) {
                     return Err(why);
                 }
                 if self.worker.is_none() {
-                    return Err("No device.".into());
+                    return Err(NO_DEVICE.into());
                 }
                 let image = crate::recovery::read_image(&path(0)?)?;
                 let (op, fus) =
@@ -1150,7 +1159,7 @@ impl ArgusApp {
             Action::Upload { dir } => {
                 let p = path(0)?;
                 if !p.is_file() {
-                    return Err(format!("{} is not a file.", p.display()));
+                    return Err(format!("{} isn't a file.", p.display()));
                 }
                 self.busy = Some(Op::Push);
                 self.send(Cmd::Push { local: p, remote_dir: dir });
@@ -1180,7 +1189,7 @@ impl ArgusApp {
                 self.send(Cmd::Pull { remote, local: p });
             }
             Action::Repair | Action::RepairFiles | Action::ExitRecovery | Action::InstallRadio | Action::InstallFus => {
-                let kind = self.current.as_ref().map(|f| f.kind.clone()).ok_or("No device.")?;
+                let kind = self.current.as_ref().map(|f| f.kind.clone()).ok_or(NO_DEVICE)?;
                 if let Some(why) = crate::recovery::unreachable(&kind) {
                     return Err(why);
                 }
@@ -1207,15 +1216,15 @@ impl ArgusApp {
                     ),
                     _ => (crate::recovery::Job::Exit, Op::Exit),
                 };
-                let waker = self.waker.clone().ok_or("Not ready yet.")?;
+                let waker = self.waker.clone().ok_or(NOT_READY)?;
                 crate::recovery::start(kind, self.cfg.recovery_poll, job, self.rec_tx.clone(), waker)?;
                 self.big(op);
             }
             Action::ToolsInstall | Action::ToolsRestore | Action::ToolsDeleteSnapshot { .. } => return self.execute_tools(action, fields),
             Action::SaveScreenshot => {
                 let p = new_path(0)?;
-                let frame = self.frame.clone().ok_or("There is no screen to save yet.")?;
-                save_png(&p, &frame, &self.lcd()).map_err(|e| format!("{}: {e}", p.display()))?;
+                let frame = self.frame.clone().ok_or("There's no screen to save yet.")?;
+                save_png(&p, &frame, &self.lcd()).map_err(|e| format!("Couldn't save {}: {}.", p.display(), device::why(&e)))?;
                 self.logline(format!("Screenshot saved to {}", p.display()));
             }
         }
@@ -1327,10 +1336,10 @@ impl ArgusApp {
         self.settings_ui(&ctx, &pal);
         if let Some(op) = self.busy {
             if !op.is_big() {
-                // ProgressDialog.qml: "Please wait" over the window
+                // ProgressDialog.qml: a spinner over the window
                 modal(Id::new("busy"), &pal).show(&ctx, |ui| {
                     ui.set_width(330.0);
-                    dialog_header(ui, "Please wait", &pal);
+                    dialog_header(ui, "One moment", &pal);
                     egui::Frame::NONE.inner_margin(20).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
@@ -1612,7 +1621,7 @@ impl ArgusApp {
             (Tab::Files, "Files", &icons::FILE, "File manager"),
         ];
         if self.settings.developer {
-            tabs.push((Tab::Developer, "Developer", &icons::DEVELOPER, "Developer mode. Use with caution!"));
+            tabs.push((Tab::Developer, "Developer", &icons::DEVELOPER, "Tools for developers. They can break your Flipper."));
         } else if self.tab == Tab::Developer {
             self.tab = Tab::Info;
         }
@@ -1654,13 +1663,13 @@ impl ArgusApp {
                 };
                 vec![
                     ("Firmware", i.firmware_shown().to_string(), true),
-                    ("Build Date", short_date(&i.build_date), true),
-                    ("SD Card", if i.sd_present { format!("{}% Free", i.sd_free) } else { "Not present".into() }, i.sd_present),
+                    ("Build date", short_date(&i.build_date), true),
+                    ("SD card", if i.sd_present { format!("{}% free", i.sd_free) } else { "None".into() }, i.sd_present),
                     ("Databases", if i.assets_installed { "Installed".into() } else { "Missing".into() }, i.assets_installed),
                     ("Hardware", i.hardware.clone(), true),
                     (
-                        "Radio FW",
-                        if i.radio_version.is_empty() { "Corrupted".into() } else { format!("{} {stack}", i.radio_version) },
+                        "Wireless",
+                        if i.radio_version.is_empty() { "Not running".into() } else { format!("{} {stack}", i.radio_version) },
                         !i.radio_version.is_empty(),
                     ),
                 ]
@@ -1680,7 +1689,7 @@ impl ArgusApp {
         if self.info.is_none() {
             let r = Rect::from_min_size(pos2(inner.left() + 10.0, inner.top() + 44.0), vec2(inner.width() - 20.0, 40.0));
             ui.scope_builder(UiBuilder::new().id(Id::new(("scope", 12))).max_rect(r), |ui| {
-                ui.label(RichText::new("The device is in its bootloader (USB DFU). Repair it from the Actions tab.").color(pal.medium4));
+                ui.label(RichText::new("Your Flipper is in recovery mode. You can repair it from the Actions tab.").color(pal.medium4));
             });
         }
     }
@@ -1696,14 +1705,14 @@ impl ArgusApp {
                 badge_here(ui, "Recovery", pal.accent);
                 if ui
                     .add(QButton::new("Repair…", Kind::Small { highlighted: false }, pal, full).icon(&icons::UPDATE))
-                    .on_hover_text("Install the latest firmware from the update server.")
+                    .on_hover_text("Install the latest firmware from the update server")
                     .clicked()
                 {
                     self.ask(Action::Repair);
                 }
                 if ui
                     .add(QButton::new("Repair from files…", Kind::Small { highlighted: false }, pal, full).icon(&icons::RESTORE))
-                    .on_hover_text("Install firmware from local files.")
+                    .on_hover_text("Install firmware from files on your computer")
                     .clicked()
                 {
                     self.ask(Action::RepairFiles);
@@ -1741,19 +1750,19 @@ impl ArgusApp {
                 self.settings.update_channel = chosen;
                 self.save_settings();
             }
-            badge_here(ui, "Backup & Restore", pal.accent);
+            badge_here(ui, "Back up and restore", pal.accent);
             let small = Kind::Small { highlighted: false };
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(connected, QButton::new("Backup", small, pal, half).icon(&icons::BACKUP))
-                    .on_hover_text("Save the device's internal storage to this computer.")
+                    .add_enabled(connected, QButton::new("Back up", small, pal, half).icon(&icons::BACKUP))
+                    .on_hover_text("Save the internal flash of your Flipper to your computer")
                     .clicked()
                 {
                     self.ask(Action::Backup);
                 }
                 if ui
                     .add_enabled(connected, QButton::new("Restore", small, pal, half).icon(&icons::RESTORE))
-                    .on_hover_text("Write a backup back to the device's internal storage.")
+                    .on_hover_text("Write a backup to your Flipper")
                     .clicked()
                 {
                     self.ask(Action::Restore);
@@ -1762,7 +1771,7 @@ impl ArgusApp {
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(connected, QButton::new("Erase", Kind::Red, pal, half).icon(&icons::TRASH))
-                    .on_hover_text("Revert the device to its default settings. All progress will be lost!")
+                    .on_hover_text("Reset your Flipper to its default settings. You'll lose all your progress.")
                     .clicked()
                 {
                     self.ask(Action::Erase);
@@ -1770,13 +1779,13 @@ impl ArgusApp {
                 let reinstall = connected && self.update_state() == UpdateState::NoUpdates;
                 if ui
                     .add_enabled(reinstall, QButton::new("Reinstall", small, pal, half).icon(&icons::UPDATE))
-                    .on_hover_text("Install the current firmware version again.")
+                    .on_hover_text("Install the current firmware version again")
                     .clicked()
                 {
                     self.ask_update();
                     if let Some(d) = &mut self.dialog {
-                        d.title = "Reinstall firmware?".into();
-                        d.message = "The current firmware version will be reinstalled".into();
+                        d.title = "Reinstall the firmware?".into();
+                        d.message = "The current firmware version will be installed again.".into();
                         d.confirm = "Reinstall".into();
                     }
                 }
@@ -1792,23 +1801,23 @@ impl ArgusApp {
         let why = match &self.current {
             Some(f) if f.is_recovery() => crate::recovery::unreachable(&f.kind),
             Some(f) if self.worker.is_some() => crate::recovery::unreachable_from_firmware(&f.kind),
-            _ => Some("No device.".into()),
+            _ => Some(NO_DEVICE.into()),
         };
         let can = why.is_none() && self.stage == Stage::Ready && !self.pulling();
         let size = vec2(content.width(), 34.0);
         ui.scope_builder(UiBuilder::new().id(Id::new(("scope", 14))).max_rect(content), |ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-            badge_here(ui, "Developer Mode", pal.red);
+            badge_here(ui, "Developer mode", pal.red);
             if ui
-                .add_enabled(can, QButton::new("Install wireless fw", Kind::Red, pal, size).icon(&icons::UPDATE))
-                .on_hover_text("Install a custom wireless stack. WARNING! This may result in a non-functional Flipper!")
+                .add_enabled(can, QButton::new("Install wireless stack", Kind::Red, pal, size).icon(&icons::UPDATE))
+                .on_hover_text("Install your own wireless stack. This can break your Flipper.")
                 .clicked()
             {
                 self.ask(Action::InstallRadio);
             }
             if ui
-                .add_enabled(can, QButton::new("Install FUS firmware", Kind::Red, pal, size).icon(&icons::UPDATE))
-                .on_hover_text("Install a custom FUS firmware. !!MEGA WARNING!! It WILL result in encryption keys loss!")
+                .add_enabled(can, QButton::new("Install FUS", Kind::Red, pal, size).icon(&icons::UPDATE))
+                .on_hover_text("Install your own FUS. You'll lose the encryption keys on your Flipper.")
                 .clicked()
             {
                 self.ask(Action::InstallFus);
@@ -1936,7 +1945,7 @@ impl ArgusApp {
                 }
             }
             if entries.is_empty() && self.files.error.is_none() {
-                ui.label(RichText::new("Empty").color(pal.medium4));
+                ui.label(RichText::new("This folder is empty").color(pal.medium4));
             }
         });
         if let Some(n) = &self.note {
@@ -2003,13 +2012,20 @@ impl ArgusApp {
         let dots = 1 + (t / 0.5) as usize % 4;
         ui.painter().text(bar.center(), Align2::CENTER_CENTER, ".".repeat(dots), fonts::sporty(fonts::TITLE), pal.accent);
         ui.ctx().request_repaint_after(Duration::from_secs_f64(0.5 - t % 0.5));
-        caps_at(ui, pos2(card.center().x, bar.bottom() + 20.0), Align2::CENTER_TOP, "Do not unplug the device", fonts::label(), pal.accent);
+        caps_at(
+            ui,
+            pos2(card.center().x, bar.bottom() + 20.0),
+            Align2::CENTER_TOP,
+            "Don't unplug your Flipper",
+            fonts::label(),
+            pal.accent,
+        );
     }
 
     /// FinishOverlay.qml at the end of an operation: the title, the warning of a partial success, CONTINUE.
     fn finished_ui(&mut self, ui: &mut egui::Ui, card: Rect, pal: &Palette) {
         let Stage::Finished { warning } = self.stage.clone() else { return };
-        let (title, colour) = if warning.is_some() { ("Done, with a warning", pal.red) } else { ("Success!", pal.accent) };
+        let (title, colour) = if warning.is_some() { ("Finished with a warning", pal.red) } else { ("Finished", pal.accent) };
         label_at(ui, pos2(card.center().x, card.top() + 19.0), Align2::CENTER_TOP, title, fonts::sporty(fonts::TITLE), colour);
         let mut below = card.top() + 300.0;
         if let Some(w) = &warning {
@@ -2146,7 +2162,7 @@ impl ArgusApp {
         let has = self.frame.is_some();
         let save = Rect::from_min_size(pos2(bg.right() - 230.0, y), vec2(230.0, 42.0));
         if ui
-            .add_enabled_ui(has, |ui| ui.put(save, QButton::new("Save Screenshot", Kind::Normal, pal, save.size()).icon(&icons::SAVE)))
+            .add_enabled_ui(has, |ui| ui.put(save, QButton::new("Save screenshot", Kind::Normal, pal, save.size()).icon(&icons::SAVE)))
             .inner
             .clicked()
         {
@@ -2199,7 +2215,7 @@ impl ArgusApp {
                         self.toggle_api();
                     }
                     let (text, colour) = match self.api_port() {
-                        Some(p) => (format!("API :{p}"), pal.green),
+                        Some(p) => (format!("API on port {p}"), pal.green),
                         None => ("API off".to_string(), pal.medium4),
                     };
                     ui.label(RichText::new(text).color(colour));
@@ -2290,7 +2306,7 @@ impl ArgusApp {
             });
             ui.horizontal(|ui| {
                 let field = ui
-                    .add(egui::TextEdit::singleline(&mut self.console_note).hint_text("Log a note…").desired_width(inner.width() - 190.0));
+                    .add(egui::TextEdit::singleline(&mut self.console_note).hint_text("Add a note…").desired_width(inner.width() - 190.0));
                 let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if ui.add(QButton::fit("Add", small, pal, 28.0)).clicked() || enter {
                     let text = self.console_note.trim().to_string();
@@ -2376,15 +2392,15 @@ impl ArgusApp {
     pub fn status_text(&self) -> (String, bool) {
         let s = match &self.stage {
             Stage::Error { title, .. } => return (title.clone(), true),
-            Stage::Waiting => "Waiting for devices ...",
-            Stage::Connecting => "Connecting ...",
-            Stage::Busy(_) => "Do not unplug the device ...",
-            Stage::Finished { warning: Some(_), .. } => "Operation has finished, but not all of it: see the warning.",
-            Stage::Finished { .. } => "Operation has finished successfully.",
+            Stage::Waiting => "Waiting for a Flipper…",
+            Stage::Connecting => "Connecting…",
+            Stage::Busy(_) => "Don't unplug your Flipper…",
+            Stage::Finished { warning: Some(_), .. } => "Finished, but not everything worked. See the warning.",
+            Stage::Finished { .. } => "Finished",
             Stage::Ready | Stage::Streaming => match &self.directory {
-                DirState::Error(_) if !self.recovery() => return ("Cannot connect to update server".into(), true),
-                DirState::Checking => "Checking for firmware updates...",
-                _ => "Ready.",
+                DirState::Error(_) if !self.recovery() => return ("Couldn't connect to the update server".into(), true),
+                DirState::Checking => "Checking for firmware updates…",
+                _ => "Ready",
             },
         };
         (s.to_string(), false)
@@ -2432,7 +2448,7 @@ impl ArgusApp {
                             );
                             if ui
                                 .add(QButton::fit("Browse…", Kind::Small { highlighted: false }, pal, 26.0))
-                                .on_hover_text("Choose the file")
+                                .on_hover_text(if matches!(f.kind, FieldKind::Save) { "Choose where to save" } else { "Choose a file" })
                                 .clicked()
                             {
                                 browse = Some(i);
@@ -2501,15 +2517,15 @@ impl ArgusApp {
             egui::Frame::NONE.inner_margin(20).show(ui, |ui| {
                 ui.set_width(DIALOG_W - 40.0);
                 ui.horizontal(|ui| {
-                    ui.label("Accent");
+                    ui.label("Accent color");
                     for (v, label) in [(Accent::System, "Follow the system"), (Accent::Purple, "Purple")] {
                         ui.radio_value(&mut s.accent, v, label);
                     }
                 });
-                ui.checkbox(&mut s.auto_connect, "Connect by itself when one device is found");
-                ui.checkbox(&mut s.check_updates, "Look for firmware updates when a device connects");
+                ui.checkbox(&mut s.auto_connect, "Connect automatically when one Flipper is found");
+                ui.checkbox(&mut s.check_updates, "Check for firmware updates when a Flipper connects");
                 ui.checkbox(&mut s.show_hidden, "Show hidden files");
-                ui.checkbox(&mut s.developer, "Developer mode (the Developer tab)");
+                ui.checkbox(&mut s.developer, "Show the Developer tab");
                 ui.horizontal(|ui| {
                     ui.label("Control API port");
                     ui.add(egui::DragValue::new(&mut s.api_port).range(1024..=65535));
@@ -2677,12 +2693,19 @@ fn accent_source(accent: Accent, ygg: Option<PathBuf>) -> theme::Source {
 
 fn error_title(op: Op) -> &'static str {
     match op {
-        Op::Backup => "Backup Failed",
-        Op::Restore => "Restore Failed",
-        Op::Update => "Update Failed",
-        Op::Repair => "Repair Failed",
-        Op::Radio | Op::Fus => "Install Failed",
-        _ => "Operation Error",
+        Op::Backup => "Couldn't back up",
+        Op::Restore => "Couldn't restore",
+        Op::Update => "Couldn't update",
+        Op::Repair => "Couldn't repair",
+        Op::Radio | Op::Fus => "Couldn't install",
+        Op::Erase => "Couldn't erase",
+        Op::Exit => "Couldn't leave recovery mode",
+        Op::Pull => "Couldn't download",
+        Op::Push => "Couldn't upload",
+        Op::Mkdir => "Couldn't create the folder",
+        Op::Remove => "Couldn't delete",
+        Op::Rename => "Couldn't rename",
+        Op::Captures => "Couldn't pull the captures",
     }
 }
 
@@ -2709,12 +2732,12 @@ fn session_name() -> String {
     format!("{}-{}-{} {}:{}", &st[0..4], &st[4..6], &st[6..8], &st[9..11], &st[11..13])
 }
 
-/// The device path as the Qt file manager shows it: `/ext/x` is "SD Card/x/", `/int` "Internal Flash/".
+/// The device path as the Qt file manager shows it: `/ext/x` is "SD card/x/", `/int` "Internal flash/".
 pub fn shown_path(path: &str) -> String {
     if path == "/" {
         return "/".into();
     }
-    for (prefix, name) in [("/ext", "SD Card"), ("/int", "Internal Flash")] {
+    for (prefix, name) in [("/ext", "SD card"), ("/int", "Internal flash")] {
         if let Some(rest) = path.strip_prefix(prefix) {
             if rest.is_empty() || rest.starts_with('/') {
                 return format!("{name}{rest}/");
@@ -2726,8 +2749,8 @@ pub fn shown_path(path: &str) -> String {
 
 fn storage_name(name: &str) -> &str {
     match name {
-        "ext" => "SD Card",
-        "int" => "Internal Flash",
+        "ext" => "SD card",
+        "int" => "Internal flash",
         n => n,
     }
 }
@@ -2816,9 +2839,9 @@ mod tests {
 
     #[test]
     fn paths_show_as_in_the_qt_file_manager() {
-        assert_eq!(shown_path("/ext"), "SD Card/");
-        assert_eq!(shown_path("/ext/nfc"), "SD Card/nfc/");
-        assert_eq!(shown_path("/int"), "Internal Flash/");
+        assert_eq!(shown_path("/ext"), "SD card/");
+        assert_eq!(shown_path("/ext/nfc"), "SD card/nfc/");
+        assert_eq!(shown_path("/int"), "Internal flash/");
         assert_eq!(shown_path("/extra"), "/extra");
         assert_eq!(short_date("09-11-2026"), "9/11/26");
     }

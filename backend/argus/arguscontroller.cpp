@@ -177,11 +177,11 @@ void ArgusController::setStatus(const QString &text, double progress)
 bool ArgusController::begin(const QString &op, const QString &text, bool needsCard)
 {
     if(m_busy) {
-        QTimer::singleShot(0, this, [=, this]() { emit operationFinished(op, false, QStringLiteral("another operation is running")); });
+        QTimer::singleShot(0, this, [=, this]() { emit operationFinished(op, false, QStringLiteral("Something else is still running. Wait until it's finished.")); });
         return false;
     }
     if(needsCard && m_storage.isNull()) {
-        QTimer::singleShot(0, this, [=, this]() { emit operationFinished(op, false, QStringLiteral("no Flipper connected")); });
+        QTimer::singleShot(0, this, [=, this]() { emit operationFinished(op, false, QStringLiteral("No Flipper is connected.")); });
         return false;
     }
     m_busy = true;
@@ -264,17 +264,17 @@ void ArgusController::writeAll(const QVariantList &items, std::function<void(int
             next();
         };
         if(m_storage.isNull() || !isSafeDevicePath(remote) || !QFileInfo(local).isFile()) {
-            fail(QStringLiteral("not writable"));
+            fail(QStringLiteral("this path can't be written."));
             return;
         }
         m_storage->mkpath(parentOf(remote), [=, this](bool ok, const QString &err) {
             if(!ok || m_storage.isNull()) {
-                fail(QStringLiteral("cannot create the folder (%1)").arg(err));
+                fail(QStringLiteral("couldn't create the folder: %1").arg(err));
                 return;
             }
             m_storage->write(local, remote, [=, this](bool ok, const QString &err) {
                 if(!ok || m_storage.isNull()) {
-                    fail(err.isEmpty() ? QStringLiteral("write failed") : err);
+                    fail(err.isEmpty() ? QStringLiteral("couldn't write the file.") : err);
                     return;
                 }
                 if(md5.isEmpty()) {
@@ -287,7 +287,7 @@ void ArgusController::writeAll(const QVariantList &items, std::function<void(int
                         ++*written;
                         next();
                     } else {
-                        fail(QStringLiteral("the card's copy does not match (MD5)"));
+                        fail(QStringLiteral("the copy on the SD card is damaged. Try again."));
                     }
                 });
             });
@@ -316,13 +316,13 @@ void ArgusController::scanPackage(const QString &pathOrUrl)
         }
         end(QStringLiteral("package"), true, QStringLiteral("%1 apps in the package, %2 compatible with API %3%4")
             .arg(apps.size()).arg(compatible).arg(apiArg(),
-                 r.value(QStringLiteral("incomplete")).toBool() ? QStringLiteral(" (incomplete: a limit was hit)") : QString()));
+                 r.value(QStringLiteral("incomplete")).toBool() ? QStringLiteral(". The package is too large, so some may be missing.") : QString()));
     }, true);
 }
 
 void ArgusController::prepareInstall(const QVariantList &apps, bool force)
 {
-    if(!begin(QStringLiteral("installPlan"), QStringLiteral("Checking the card…"))) {
+    if(!begin(QStringLiteral("installPlan"), QStringLiteral("Checking the SD card…"))) {
         return;
     }
     QVariantList plan;
@@ -348,14 +348,14 @@ void ArgusController::prepareInstall(const QVariantList &apps, bool force)
         };
         QString refusal;
         if(compat.value(QStringLiteral("blocked")).toBool()) {
-            refusal = QStringLiteral("refused: %1").arg(compat.value(QStringLiteral("reason")).toString());
+            refusal = compat.value(QStringLiteral("reason")).toString();
         } else if(status != QLatin1String("compatible") && !force) {
-            refusal = QStringLiteral("not compatible with API %1 (%2); tick Force to install anyway")
+            refusal = QStringLiteral("May not work with API %1 (%2). Select “Install apps that may not load” to install it anyway.")
                           .arg(apiArg(), compat.value(QStringLiteral("code")).toString());
         } else if(!isSafeDevicePath(remote) || !remote.startsWith(QLatin1String("/ext/apps/")) || !remote.endsWith(QLatin1String(".fap"), Qt::CaseInsensitive)) {
-            refusal = QStringLiteral("refused: not a path under /ext/apps");
+            refusal = QStringLiteral("It can't be saved under /ext/apps.");
         } else if(!QFileInfo(item.value(QStringLiteral("local")).toString()).isFile()) {
-            refusal = QStringLiteral("refused: the extracted copy is missing");
+            refusal = QStringLiteral("Its file is missing. Open the package again.");
         }
         if(!refusal.isEmpty()) {
             item[QStringLiteral("refused")] = true;
@@ -380,7 +380,7 @@ void ArgusController::prepareInstall(const QVariantList &apps, bool force)
             it[QStringLiteral("existingSize")] = size;
             if(exists && isDir) {
                 it[QStringLiteral("refused")] = true;
-                it[QStringLiteral("reason")] = QStringLiteral("refused: a folder has that name on the card");
+                it[QStringLiteral("reason")] = QStringLiteral("There's a folder with that name on the SD card.");
             }
             (*result)[i] = it;
             next();
@@ -400,7 +400,7 @@ void ArgusController::prepareInstall(const QVariantList &apps, bool force)
             }
         }
         end(QStringLiteral("installPlan"), true,
-            QStringLiteral("%1 new, %2 already on the card (asks before overwriting), %3 refused").arg(ready).arg(existing).arg(refused));
+            QStringLiteral("%1 new, %2 already on the SD card, %3 can't be installed").arg(ready).arg(existing).arg(refused));
     });
 }
 
@@ -424,7 +424,7 @@ void ArgusController::runInstall(const QVariantList &items)
     writeAll(todo, [=, this](int written, int failed, QStringList errors) {
         m_installPlan.clear();
         emit installPlanChanged();
-        auto msg = QStringLiteral("Installed %1, kept %2 existing, refused %3, failed %4").arg(written).arg(kept).arg(refused).arg(failed);
+        auto msg = QStringLiteral("Installed: %1, already on the SD card and kept: %2, left out: %3, couldn't be written: %4").arg(written).arg(kept).arg(refused).arg(failed);
         if(!errors.isEmpty()) {
             msg += QStringLiteral(": ") + errors.mid(0, 5).join(QStringLiteral("; "));
         }
@@ -434,7 +434,7 @@ void ArgusController::runInstall(const QVariantList &items)
 
 void ArgusController::runCheckup(const QStringList &packages)
 {
-    if(!begin(QStringLiteral("checkup"), QStringLiteral("Listing the apps on the card…"))) {
+    if(!begin(QStringLiteral("checkup"), QStringLiteral("Looking for apps on the SD card…"))) {
         return;
     }
     const auto staging = ArgusTools::newStagingDir(QStringLiteral("checkup"));
@@ -453,18 +453,18 @@ void ArgusController::runCheckup(const QStringList &packages)
             for(const auto &p : packages) {
                 args << QStringLiteral("--package") << localPathOf(p);
             }
-            setStatus(QStringLiteral("Reading %1 app manifests…").arg(faps.size()));
+            setStatus(QStringLiteral("Checking %1 apps…").arg(faps.size()));
             runTool(QStringLiteral("checkup"), args, [=, this](const QJsonObject &r) {
                 QDir(staging).removeRecursively();
                 m_checkupReport = r.toVariantMap();
                 emit checkupReportChanged();
                 end(QStringLiteral("checkup"), true,
-                    QStringLiteral("%1 apps on the card: %2 will not load on API %3, %4 unknown%5")
+                    QStringLiteral("%1 apps on the SD card: %2 won't load on API %3, %4 unknown%5")
                         .arg(r.value(QStringLiteral("apps")).toArray().size())
                         .arg(r.value(QStringLiteral("incompatible")).toInt())
                         .arg(apiArg())
                         .arg(r.value(QStringLiteral("unknown")).toInt())
-                        .arg(failed ? QStringLiteral(" (%1 could not be read)").arg(failed) : QString()));
+                        .arg(failed ? QStringLiteral(" (%1 couldn't be read)").arg(failed) : QString()));
             }, true);
         });
     });
@@ -472,7 +472,7 @@ void ArgusController::runCheckup(const QStringList &packages)
 
 void ArgusController::rebuild(const QString &source, const QString &gitRef, const QString &subdir)
 {
-    if(!begin(QStringLiteral("rebuild"), QStringLiteral("Starting the Limbo build…"), false)) {
+    if(!begin(QStringLiteral("rebuild"), QStringLiteral("Starting the build in Limbo…"), false)) {
         return;
     }
     QStringList args {QStringLiteral("limbo"), QStringLiteral("build")};
@@ -492,7 +492,7 @@ void ArgusController::rebuild(const QString &source, const QString &gitRef, cons
     runTool(QStringLiteral("rebuild"), args, [=, this](const QJsonObject &r) {
         m_rebuildReport = r.toVariantMap();
         emit rebuildReportChanged();
-        end(QStringLiteral("rebuild"), true, QStringLiteral("Built %1 app(s) in Limbo").arg(r.value(QStringLiteral("faps")).toArray().size()));
+        end(QStringLiteral("rebuild"), true, QStringLiteral("Apps built in Limbo: %1").arg(r.value(QStringLiteral("faps")).toArray().size()));
     }, true, 40 * 60 * 1000);
 }
 
@@ -527,7 +527,7 @@ static QJsonObject listingOf(const QList<RemoteEntry> &entries)
 
 void ArgusController::takeSnapshot(const QString &label)
 {
-    if(!begin(QStringLiteral("snapshot"), QStringLiteral("Listing the card…"))) {
+    if(!begin(QStringLiteral("snapshot"), QStringLiteral("Reading the SD card…"))) {
         return;
     }
     const auto staging = ArgusTools::newStagingDir(QStringLiteral("snapshot"));
@@ -539,7 +539,7 @@ void ArgusController::takeSnapshot(const QString &label)
     };
     m_storage->listTree(QStringLiteral("/ext"), [=, this](bool ok, const QString &err, const QList<RemoteEntry> &entries) {
         if(!ok) {
-            fail(QStringLiteral("cannot list the card: %1").arg(err));
+            fail(QStringLiteral("Couldn't read the SD card: %1").arg(err));
             return;
         }
         auto listing = std::make_shared<QJsonObject>(listingOf(entries));
@@ -587,7 +587,7 @@ void ArgusController::takeSnapshot(const QString &label)
                     }
                     listing->insert(QStringLiteral("files"), files);
                     writeJson(listingPath, *listing);
-                    setStatus(QStringLiteral("Storing the snapshot…"));
+                    setStatus(QStringLiteral("Saving the snapshot…"));
                     const QJsonObject device { {QStringLiteral("card"), cardName()}, {QStringLiteral("firmware_api"), apiArg()} };
                     runTool(QStringLiteral("snapshot"),
                             {QStringLiteral("snapshot"), QStringLiteral("create"), QStringLiteral("--store"), ArgusTools::snapshotsDir(),
@@ -598,13 +598,13 @@ void ArgusController::takeSnapshot(const QString &label)
                         QDir(staging).removeRecursively();
                         const auto s = r.value(QStringLiteral("snapshot")).toObject();
                         end(QStringLiteral("snapshot"), true,
-                            QStringLiteral("Snapshot %1: %2 files, %3 downloaded, %4 confirmed unchanged by MD5, %5 skipped%6")
+                            QStringLiteral("Snapshot %1 has %2 files: %3 downloaded, %4 unchanged, %5 left out%6")
                                 .arg(s.value(QStringLiteral("id")).toString())
                                 .arg(s.value(QStringLiteral("file_count")).toInt())
                                 .arg(toDownload->size() - failed)
                                 .arg(total - (toDownload->size() - download.size()))
                                 .arg(s.value(QStringLiteral("skipped")).toInt())
-                                .arg(failed ? QStringLiteral(" (%1 could not be read)").arg(failed) : QString()));
+                                .arg(failed ? QStringLiteral(" (%1 couldn't be read)").arg(failed) : QString()));
                         refreshSnapshots();
                     }, true);
                 });
@@ -628,7 +628,7 @@ void ArgusController::diffSnapshot(const QString &id, const QString &otherId)
         }, true);
         return;
     }
-    if(!begin(QStringLiteral("diff"), QStringLiteral("Comparing with the card…"))) {
+    if(!begin(QStringLiteral("diff"), QStringLiteral("Comparing with the SD card…"))) {
         return;
     }
     const auto staging = ArgusTools::newStagingDir(QStringLiteral("diff"));
@@ -642,13 +642,13 @@ void ArgusController::diffSnapshot(const QString &id, const QString &otherId)
             sizes.insert(o.value(QStringLiteral("path")).toString(), o.value(QStringLiteral("size")).toInteger());
         }
         if(m_storage.isNull()) {
-            end(QStringLiteral("diff"), false, QStringLiteral("no Flipper connected"));
+            end(QStringLiteral("diff"), false, QStringLiteral("No Flipper is connected."));
             return;
         }
         m_storage->listTree(QStringLiteral("/ext"), [=, this](bool ok, const QString &err, const QList<RemoteEntry> &entries) {
             if(!ok) {
                 QDir(staging).removeRecursively();
-                end(QStringLiteral("diff"), false, QStringLiteral("cannot list the card: %1").arg(err));
+                end(QStringLiteral("diff"), false, QStringLiteral("Couldn't read the SD card: %1").arg(err));
                 return;
             }
             auto listing = std::make_shared<QJsonObject>(listingOf(entries));
@@ -706,11 +706,11 @@ void ArgusController::diffSnapshot(const QString &id, const QString &otherId)
 
 void ArgusController::planRestore(const QString &id, const QString &path)
 {
-    if(!begin(QStringLiteral("restorePlan"), QStringLiteral("Comparing the snapshot with the card…"))) {
+    if(!begin(QStringLiteral("restorePlan"), QStringLiteral("Comparing the snapshot with the SD card…"))) {
         return;
     }
     if(!path.isEmpty() && !isSafeDevicePath(path)) {
-        end(QStringLiteral("restorePlan"), false, QStringLiteral("not a path on the card: %1").arg(path));
+        end(QStringLiteral("restorePlan"), false, QStringLiteral("%1 isn't a path on the SD card.").arg(path));
         return;
     }
     const auto staging = ArgusTools::newStagingDir(QStringLiteral("restore"));
@@ -727,13 +727,13 @@ void ArgusController::planRestore(const QString &id, const QString &path)
             }
         }
         if(m_storage.isNull()) {
-            end(QStringLiteral("restorePlan"), false, QStringLiteral("no Flipper connected"));
+            end(QStringLiteral("restorePlan"), false, QStringLiteral("No Flipper is connected."));
             return;
         }
         m_storage->listTree(QStringLiteral("/ext"), [=, this](bool ok, const QString &err, const QList<RemoteEntry> &entries) {
             if(!ok) {
                 QDir(staging).removeRecursively();
-                end(QStringLiteral("restorePlan"), false, QStringLiteral("cannot list the card: %1").arg(err));
+                end(QStringLiteral("restorePlan"), false, QStringLiteral("Couldn't read the SD card: %1").arg(err));
                 return;
             }
             auto listing = std::make_shared<QJsonObject>(listingOf(entries));
@@ -778,7 +778,7 @@ void ArgusController::planRestore(const QString &id, const QString &path)
                     m_restorePlan = r.toVariantMap();
                     emit restorePlanChanged();
                     end(QStringLiteral("restorePlan"), true,
-                        QStringLiteral("Restoring would create %1 and overwrite %2 file(s); %3 already match")
+                        QStringLiteral("Files to create: %1, to replace: %2, already the same: %3")
                             .arg(r.value(QStringLiteral("creates")).toInt())
                             .arg(r.value(QStringLiteral("overwrites")).toInt())
                             .arg(r.value(QStringLiteral("same")).toInt()));
@@ -791,7 +791,7 @@ void ArgusController::planRestore(const QString &id, const QString &path)
 void ArgusController::runRestore()
 {
     if(m_restorePlan.isEmpty()) {
-        emit operationFinished(QStringLiteral("restore"), false, QStringLiteral("plan a restore first"));
+        emit operationFinished(QStringLiteral("restore"), false, QStringLiteral("Select Restore… first."));
         return;
     }
     if(!begin(QStringLiteral("restore"), QStringLiteral("Restoring…"))) {
@@ -819,7 +819,7 @@ void ArgusController::runRestore()
         writeAll(items, [=, this](int written, int failed, QStringList errors) {
             m_restorePlan.clear();
             emit restorePlanChanged();
-            auto msg = QStringLiteral("Restored %1 file(s) from %2, %3 failed").arg(written).arg(plan.value(QStringLiteral("snapshot")).toString()).arg(failed);
+            auto msg = QStringLiteral("Restored %1 files from %2, couldn't restore %3").arg(written).arg(plan.value(QStringLiteral("snapshot")).toString()).arg(failed);
             if(!errors.isEmpty()) {
                 msg += QStringLiteral(": ") + errors.mid(0, 5).join(QStringLiteral("; "));
             }
@@ -836,7 +836,7 @@ void ArgusController::deleteSnapshot(const QString &id)
     runTool(QStringLiteral("deleteSnapshot"), {QStringLiteral("snapshot"), QStringLiteral("delete"), QStringLiteral("--store"), ArgusTools::snapshotsDir(),
                                                QStringLiteral("--id"), id},
             [=, this](const QJsonObject &r) {
-        end(QStringLiteral("deleteSnapshot"), true, QStringLiteral("Deleted %1; freed %2 bytes").arg(id).arg(r.value(QStringLiteral("freed_bytes")).toInteger()));
+        end(QStringLiteral("deleteSnapshot"), true, QStringLiteral("Deleted %1 and freed %2 bytes").arg(id).arg(r.value(QStringLiteral("freed_bytes")).toInteger()));
         refreshSnapshots();
     }, true);
 }
@@ -845,7 +845,7 @@ void ArgusController::deleteSnapshot(const QString &id)
 
 void ArgusController::readCapturesFromCard()
 {
-    if(!begin(QStringLiteral("readCaptures"), QStringLiteral("Listing the capture folders…"))) {
+    if(!begin(QStringLiteral("readCaptures"), QStringLiteral("Looking for captures on the SD card…"))) {
         return;
     }
     // a private mirror of the capture folders, replaced on every read
@@ -874,8 +874,8 @@ void ArgusController::readCapturesFromCard()
     }, [=, this]() {
         downloadAll(*paths, mirror, [=, this](int failed) {
             end(QStringLiteral("readCaptures"), failed == 0,
-                QStringLiteral("Read %1 capture file(s) from the card%2").arg(paths->size() - failed)
-                    .arg(failed ? QStringLiteral(", %1 failed").arg(failed) : QString()));
+                QStringLiteral("Captures read from the SD card: %1%2").arg(paths->size() - failed)
+                    .arg(failed ? QStringLiteral(", couldn't be read: %1").arg(failed) : QString()));
             buildCaptureLibrary();
         });
     });
@@ -883,7 +883,7 @@ void ArgusController::readCapturesFromCard()
 
 void ArgusController::buildCaptureLibrary()
 {
-    if(!begin(QStringLiteral("captureIndex"), QStringLiteral("Indexing captures…"), false)) {
+    if(!begin(QStringLiteral("captureIndex"), QStringLiteral("Rebuilding the library…"), false)) {
         return;
     }
     const auto mirror = QDir(ArgusTools::dataDir()).filePath(QStringLiteral("captures-card"));
@@ -892,7 +892,7 @@ void ArgusController::buildCaptureLibrary()
              QStringLiteral("--snapshots"), ArgusTools::snapshotsDir(), QStringLiteral("--tree"), mirror,
              QStringLiteral("--tree"), chymaeraPullsDir()},
             [=, this](const QJsonObject &r) {
-        end(QStringLiteral("captureIndex"), true, QStringLiteral("The library holds %1 capture(s)").arg(r.value(QStringLiteral("captures")).toInt()));
+        end(QStringLiteral("captureIndex"), true, QStringLiteral("Captures in the library: %1").arg(r.value(QStringLiteral("captures")).toInt()));
         searchCaptures(m_lastQuery);
     }, true);
 }
@@ -907,7 +907,7 @@ void ArgusController::searchCaptures(const QString &query)
         m_captures = r.value(QStringLiteral("captures")).toArray().toVariantList();
         emit capturesChanged();
         emit operationFinished(QStringLiteral("captureSearch"), true,
-                               QStringLiteral("%1 of %2").arg(m_captures.size()).arg(r.value(QStringLiteral("total")).toInt()));
+                               QStringLiteral("%1 of %2 captures").arg(m_captures.size()).arg(r.value(QStringLiteral("total")).toInt()));
     }, false);
 }
 
@@ -932,8 +932,9 @@ void ArgusController::tagCapture(const QString &id, const QStringList &add, cons
         args << QStringLiteral("--remove") << t;
     }
     runTool(QStringLiteral("captureTag"), args, [=, this](const QJsonObject &r) {
+        const auto tags = r.value(QStringLiteral("tags")).toVariant().toStringList();
         emit operationFinished(QStringLiteral("captureTag"), true,
-                               r.value(QStringLiteral("tags")).toVariant().toStringList().join(QStringLiteral(", ")));
+                               tags.isEmpty() ? QStringLiteral("No tags") : QStringLiteral("Tags: %1").arg(tags.join(QStringLiteral(", "))));
         explainCapture(id);
         searchCaptures(m_lastQuery);
     }, false);
@@ -945,7 +946,7 @@ void ArgusController::findDuplicates()
             [=, this](const QJsonObject &r) {
         m_duplicates = r.value(QStringLiteral("groups")).toArray().toVariantList();
         emit duplicatesChanged();
-        emit operationFinished(QStringLiteral("duplicates"), true, QStringLiteral("%1 group(s)").arg(m_duplicates.size()));
+        emit operationFinished(QStringLiteral("duplicates"), true, QStringLiteral("Groups of duplicates: %1").arg(m_duplicates.size()));
     }, false);
 }
 

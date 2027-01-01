@@ -39,7 +39,7 @@ pub struct Picker {
 /// Folders first, then files, each by name without case; dot files left out.
 fn read(dir: &Path) -> Result<Vec<(String, bool)>, String> {
     let mut out: Vec<(String, bool)> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .map_err(|e| crate::device::not_opened(dir, &e))?
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_str()?.to_string();
@@ -167,7 +167,7 @@ impl ArgusApp {
                         }
                     }
                     if p.entries.is_empty() {
-                        ui.label(RichText::new("Empty").color(pal.medium4));
+                        ui.label(RichText::new("This folder is empty").color(pal.medium4));
                     }
                 });
                 if let Some((name, dir)) = open {

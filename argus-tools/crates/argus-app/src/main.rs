@@ -17,7 +17,7 @@ use argus_app::{app, net::Net, settings, theme, ArgusApp, Config};
 use eframe::egui;
 
 const USAGE: &str =
-    "usage: argus-app [--port DEVICE | --socket PATH | --dfu-socket PATH | --no-discovery] [--update-server URL] [--config-dir DIR] [--timeout MS]";
+    "Usage: argus-app [--port DEVICE | --socket PATH | --dfu-socket PATH | --no-discovery] [--update-server URL] [--config-dir DIR] [--timeout MS]";
 
 fn main() -> ExitCode {
     let mut named: Option<Vec<Found>> = None;
@@ -26,7 +26,7 @@ fn main() -> ExitCode {
     let mut timeout = Duration::from_secs(3);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        let mut value = || args.next().ok_or_else(|| format!("{a} needs a value"));
+        let mut value = || args.next().ok_or_else(|| format!("{a} needs a value."));
         let r: Result<(), String> = (|| {
             match a.as_str() {
                 "--port" => named.get_or_insert_with(Vec::new).push(Found { kind: Kind::Serial(PathBuf::from(value()?)) }),
@@ -38,13 +38,13 @@ fn main() -> ExitCode {
                 "--update-server" => {
                     server = value()?;
                     if !server.starts_with("https://") {
-                        return Err("the update server must be https://".into());
+                        return Err("The address of the update server has to start with https://".into());
                     }
                 }
                 "--config-dir" => config_dir = Some(PathBuf::from(value()?)),
-                "--timeout" => timeout = Duration::from_millis(value()?.parse().map_err(|_| "--timeout takes milliseconds")?),
+                "--timeout" => timeout = Duration::from_millis(value()?.parse().map_err(|_| "--timeout needs a number of milliseconds.")?),
                 "-h" | "--help" => return Err(String::new()),
-                other => return Err(format!("unknown argument {other}")),
+                other => return Err(format!("Unknown option: {other}")),
             }
             Ok(())
         })();
@@ -60,24 +60,24 @@ fn main() -> ExitCode {
     let guard = match argus_api::server::runtime_dir().map(|rt| single::claim(&rt.join("argus"))) {
         Some(Ok(Instance::First(guard))) => guard,
         Some(Ok(Instance::Running)) => {
-            eprintln!("Argus is already running; it was asked to come forward");
+            eprintln!("You already have Argus open. Its window was brought to the front.");
             return ExitCode::SUCCESS;
         }
         Some(Err(e)) => {
-            eprintln!("cannot check for a running Argus: {e}");
+            eprintln!("Couldn't check whether Argus is already open: {e}");
             return ExitCode::from(1);
         }
         None => {
-            eprintln!("no private runtime folder (XDG_RUNTIME_DIR) for the one-app lock");
+            eprintln!("Couldn't start Argus. XDG_RUNTIME_DIR isn't set to a private folder.");
             return ExitCode::from(1);
         }
     };
     let Some(config_dir) = config_dir else {
-        eprintln!("no settings folder (HOME or XDG_CONFIG_HOME)");
+        eprintln!("Couldn't find a folder for the settings. Set HOME or XDG_CONFIG_HOME.");
         return ExitCode::from(1);
     };
     let Some(data) = argus_api::bridge::data_home() else {
-        eprintln!("no data folder (HOME or XDG_DATA_HOME)");
+        eprintln!("Couldn't find a folder for the data. Set HOME or XDG_DATA_HOME.");
         return ExitCode::from(1);
     };
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -135,7 +135,7 @@ fn main() -> ExitCode {
     ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!("Couldn't open the window: {e}");
             ExitCode::from(1)
         }
     }

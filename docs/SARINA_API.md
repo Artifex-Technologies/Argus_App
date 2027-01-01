@@ -105,7 +105,7 @@ already stored, K failed` entry. Only one pull runs at a time; a second request 
 ### `capture.library` and `capture.explain` (v1.3, added 2026-11-09)
 
 Read-only access to Argus's **capture library**: the Sub-GHz, infrared, NFC, 125 kHz RFID and
-iButton files Argus has seen on the card (its "Read from Flipper"), in the console's pulls and in
+iButton files Argus has seen on the card (its "Read from the SD card"), in the console's pulls and in
 every SD card snapshot, indexed by content (one entry per SHA-256). The library is built in the
 Argus tools window (Captures tab) or with `argus-tools capture index`; until then both commands
 fail with `the capture library has not been built yet (capture index)`.

@@ -376,7 +376,7 @@ AbstractOverlay {
             return "";
         }
 
-        return qsTr("<br/><br/><font color=\"%1\">This replaces the %2 firmware<br/>(%3) on this Flipper.</font>")
+        return qsTr("<br/><br/><font color=\"%1\">This replaces the %2 firmware<br/>(%3) on your Flipper.</font>")
                .arg(Theme.color.lightred2)
                .arg(fork)
                .arg(deviceInfo.firmware.version);

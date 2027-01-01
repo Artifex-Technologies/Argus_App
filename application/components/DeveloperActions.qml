@@ -69,7 +69,7 @@ Item {
 
             ToolTip {
                 visible: parent.hovered
-                text: qsTr("Open the Chymaera operator console: live event log, capture datastore and Sarina control API.")
+                text: qsTr("Open the Chymaera console with the event log, your captures, and the Sarina control API.")
                 implicitWidth: 250
             }
         }
@@ -87,7 +87,7 @@ Item {
 
         Action {
             id: openChymaeraAction
-            text: qsTr("Chymaera Console")
+            text: qsTr("Chymaera console")
             onTriggered: chymaeraPopup.open()
         }
     }

@@ -447,7 +447,7 @@ In `argus-tools/` (now a Cargo workspace; `cargo build` there still builds only 
   names a country, no region data is written (since 2026-12-22, section 5): all of these go on and say so there.
   `flipper-fake --update-server DIR --ca-out FILE` is the local HTTPS stand-in; `--region N` sets the fake's region.
   `compare-repair.sh` has four region scenarios (section 4).
-- The GUI shows the partial success (2026-11-12): the finish screen says "Done, with a warning" with
+- The GUI shows the partial success (2026-11-12): the finish screen says "Finished with a warning" with
   `DeviceState::warningString` under it (e.g. "repaired, but the radio stack was not installed: ..."), and the status
   bar says the operation did not finish whole. Checked with qmllint; not yet seen on a screen.
 
@@ -712,7 +712,7 @@ file was deleted from the card. Now no region data is made without a country (`f
   `argus-cli push` and the app's Upload too), and a rename that would put one there (`storage_rename` reads the file
   before). Not looked at: FatFs's short names (`REGION~1`), and what is inside the resources archive of an update
   package, which the Flipper unpacks itself. A backup may hold one that an earlier Argus wrote: a restore leaves it out
-  and names it (`"left_out"`; the app's "Done, with a warning"), also inside a legacy update. A backup's good one comes
+  and names it (`"left_out"`; the app's "Finished with a warning"), also inside a legacy update. A backup's good one comes
   back as before. The C++ app's restore, Upload and card snapshots do not look, so they still write such a file.
 
 A regression of my own, caught by porting the capture sync: once `GetFileTreeOperation` left unsafe names out,
@@ -812,8 +812,8 @@ auto-connect on, it connects, as qFlipper does. `--port`/`--socket` name the onl
 A worker thread owns the RPC session (`device.rs`): device information as the C++ helper reads it (without setting
 the clock), the screen stream kept open between requests while the home screen or the full-size screen shows (stopped
 for the file manager, as qFlipper's), the keypad's inputs, and once a second while idle a protobuf version request to
-notice an unplugged device. The file manager browses with back and forward, names the storages "SD Card" and "Internal
-Flash", hides dot files unless asked, and downloads into new local files only. Upload, new folder, rename and delete
+notice an unplugged device. The file manager browses with back and forward, names the storages "SD card" and "Internal
+flash", hides dot files unless asked, and downloads into new local files only. Upload, new folder, rename and delete
 each go through a confirmation dialog (qFlipper confirms only delete); a screenshot is saved as a PNG four times the
 screen's size, or copied. The Actions tab and the main button do what qFlipper's do, each through its dialog: backup
 (into a new `.tgz`), restore (the archive checked whole before anything is sent, then a restart), erase, reinstall,
@@ -821,7 +821,7 @@ and the update through the device's updater, from the selected channel on the up
 the warning that official firmware replaces a fork). Before an update, a device of any region but the development
 one gets its region data from the server, as the C++ `FullUpdateOperation` does; a failure there is noted and the
 update goes on. When the server names no country (the app never guesses one), the device keeps the region data it has,
-and the update ends in "Done, with a warning", which says so and how to make region data with `argus-cli --country`; a
+and the update ends in "Finished with a warning", which says so and how to make region data with `argus-cli --country`; a
 restore that left out a region file without a country (section 5) ends in a warning too. The log keeps every warning.
 Files are fetched only after the dialog is confirmed. The main button follows the C++ rules
 (`firmware.rs`: `canUpdate`, `canInstall`, `canRepair`, the branch's channel); the directory is read when a device
@@ -843,7 +843,7 @@ purple), auto-connect, the update check, hidden files, developer mode, the API's
 The Argus tools window (TOOLS in the footer, the Qt app's ARGUS button; `tools.rs`, `app/tools_ui.rs`) is the port of
 `ArgusToolsWindow.qml` and `ArgusController`, on the same `argus_tools` library in process instead of the
 `argus-tools` program: Apps (a package scanned into the apps folder, each app judged against the device's firmware API
-from `devinfo`, else 88.2/7; "Check the card" plans the install, an app already on the card is overwritten only when
+from `devinfo`, else 88.2/7; "Check the SD card" plans the install, an app already on the card is overwritten only when
 ticked; "Install…" asks, then writes under `/ext/apps` and checks each file's MD5 on the card), Check-up (the card's
 `.fap` files read into a staging folder and judged, a compatible copy looked for in the packages named;
 `argus_tools::checkup`, moved out of `argus-tools`' main so both run it), Rebuild (Limbo, as the Qt app; nothing is
@@ -854,7 +854,7 @@ and written through the device worker (`Cmd::Run`), between the app's own reques
 `~/.local/share/argus` as the Qt app keeps it.
 
 The Developer tab (Settings, developer mode, as qFlipper's `--developer`) has qFlipper's two red buttons: "Install
-wireless fw" and "Install FUS firmware", each behind its warning dialog (`flipper_dfu::recovery::core2_update`: recovery
+wireless stack" and "Install FUS", each behind its warning dialog (`flipper_dfu::recovery::core2_update`: recovery
 boot mode, the FUS steps, the OS boot mode). For a device in recovery mode they run on its bootloader at once; for a
 running firmware the app first reboots it into its bootloader over RPC (`Cmd::ToBootloader`, the C++
 `StartRecoveryOperation`), waits (at most 30 s) for the bootloader to be listed and runs the steps there, as the C++
@@ -872,8 +872,8 @@ touched. The wireless stack goes on only when the device's is missing, of anothe
 `~/.local/share/argus/legacy-backups/`, kept; skipped for the 0.43.1 firmware Flipper shipped with, as the C++ app) and
 the device reboots into its bootloader; there the firmware is written (with a wireless stack update, the repair's
 order), the chip starts it, and once it is back the resources, `/int` restored, the region data and a restart. A
-wireless stack that was not installed ends in "Done, with a warning" (`updated, but the radio stack was not
-installed: ...`), the partial success `argus-cli` reports with exit 3. A server that names no country does too: the
+wireless stack that was not installed ends in "Finished with a warning" ("Updated, but couldn't install the
+wireless stack: ..."), the partial success `argus-cli` reports with exit 3. A server that names no country does too: the
 warning says that the device has the backup's region data or, without any, what it does then; if both happened, both
 are shown. Found while porting it: the C++ app compared
 the wireless stack versions as text (`QString`'s `<`), so a 1.9.x stack counted as newer than 1.17.x and was left on,
@@ -901,8 +901,8 @@ the server the repair is done without region data and ends in a warning that say
 recovery mode" runs `exit_recovery`. The only
 bootloader the app can reach is one on a Unix socket (`--dfu-socket`, `flipper_dfu::line::SocketBootloader`, now
 shared with argus-cli); a device in recovery mode found on USB is listed, and asking it for anything is refused in the
-dialog before anything starts. A repair whose wireless stack was not installed ends in "Done, with a warning" and the
-warning (`repaired, but the radio stack was not installed: ...`), the partial success both CLIs report with exit 3.
+dialog before anything starts. A repair whose wireless stack was not installed ends in "Finished with a warning" and the
+warning ("Repaired, but couldn't install the wireless stack: ..."), the partial success both CLIs report with exit 3.
 A wireless stack archive whose image is not what its manifest's SHA-256 says is refused before anything is opened, in
 both apps since 2026-11-13 (the C++ `RadioManifestHelper` flashed whatever the archive held under that name; only the
 archive as a whole was checked). `argus-cli recovery repair-from-server CHANNEL [--port DEV]` runs the same repair from
@@ -972,8 +972,8 @@ now has an explicit id; the console tests click right after the console opens.
   changed; confirmed, the release files and the region bundle fetched, `/int` backed up (kept), the reboot into DFU
   first, the firmware written and started, the wireless stack left alone (current), then `/int` restored, the region
   data after it, a restart last, nothing on a card it lacks. With a 1.9.3 stack (older than the update's 1.17.3) and a
-  stuck FUS: the stack is tried, not installed, and the update ends in "Done, with a warning" (`updated, but the radio
-  stack was not installed: ...`). When the server names no country: the backup's good region file comes back, one
+  stuck FUS: the stack is tried, not installed, and the update ends in "Finished with a warning" ("Updated, but
+  couldn't install the wireless stack: ..."). When the server names no country: the backup's good region file comes back, one
   without a country does not; with a flash block of the wireless stack refused as well, both warnings are whole on the
   screen.
 - The tools window (`tests/tools.rs`): a package picked with the picker and opened (2 apps, compatible with 88.2), the

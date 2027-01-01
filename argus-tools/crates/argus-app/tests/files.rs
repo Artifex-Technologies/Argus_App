@@ -1,4 +1,4 @@
-//! The file manager against the fake: browsing, the Qt app's names ("SD Card", "Internal Flash"), hidden files, and
+//! The file manager against the fake: browsing, the Qt app's names ("SD card", "Internal flash"), hidden files, and
 //! every change (upload, new folder, rename, delete) behind its dialog: cancelled once, nothing reaches the device;
 //! confirmed, exactly the request and the change on the fake. Downloads land in a new local file only.
 
@@ -13,12 +13,12 @@ fn files(name: &str) -> (Harness, Fake) {
     let mut h = Harness::new(&dir, vec![socket_device(&fake.sock)], Options::default());
     h.wait("the device's name", |h| h.shows("Fakeflip"));
     h.click("Files");
-    h.wait("the storages", |h| h.has("SD Card"));
+    h.wait("the storages", |h| h.has("SD card"));
     (h, fake)
 }
 
 fn open_sd(h: &mut Harness) {
-    h.double_click("SD Card");
+    h.double_click("SD card");
     h.wait("the SD card's folders", |h| h.has("subghz") && h.has("Manifest"));
 }
 
@@ -47,10 +47,10 @@ impl Dialogs for Harness {
 #[test]
 fn browsing_shows_the_storages_and_folders_as_the_qt_app_names_them() {
     let (mut h, fake) = files("browse");
-    assert!(h.has("Internal Flash") && !h.shows("any"));
+    assert!(h.has("Internal flash") && !h.shows("any"));
     open_sd(&mut h);
     h.settle();
-    assert!(h.shows("SD Card/"));
+    assert!(h.shows("SD card/"));
     h.snapshot("files-sd");
     h.double_click("subghz");
     h.wait("the signals", |h| h.has("signal_18.sub"));
@@ -64,7 +64,7 @@ fn browsing_shows_the_storages_and_folders_as_the_qt_app_names_them() {
 #[test]
 fn hidden_files_show_only_when_asked() {
     let (mut h, _fake) = files("hidden");
-    h.double_click("Internal Flash");
+    h.double_click("Internal flash");
     h.wait("/int", |h| h.has("favorites.txt"));
     assert!(!h.shows(".bt.settings"));
     h.click("Hidden");
@@ -77,7 +77,7 @@ fn delete_needs_its_dialog() {
     open_sd(&mut h);
     h.click("nfc");
     h.click("Delete…");
-    assert!(h.shows("Delete \"nfc\"?"));
+    assert!(h.shows("Delete “nfc”?"));
     cancel(&mut h, &fake);
     assert!(h.has("nfc"));
     h.click("Delete…");
@@ -150,7 +150,7 @@ fn upload_needs_its_dialog() {
 fn a_region_file_is_uploaded_only_with_a_country() {
     let (mut h, fake) = files("region");
     let local = h.dir.join("home/.region_data");
-    h.double_click("Internal Flash");
+    h.double_click("Internal flash");
     h.wait("/int", |h| h.has("favorites.txt"));
     let upload = |h: &mut Harness, data: &[u8]| {
         std::fs::write(&local, data).unwrap();

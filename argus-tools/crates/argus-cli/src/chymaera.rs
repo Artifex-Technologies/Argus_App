@@ -109,17 +109,17 @@ fn watch(cmd: &super::Cmd, args: &[String]) -> ExitCode {
         Some(s) => match s.trim().parse::<u64>() {
             Ok(n) => n,
             Err(_) => {
-                println!("Not a number of seconds: {s}");
+                println!("{s} isn't a number of seconds.");
                 return ExitCode::from(1);
             }
         },
     };
     if cmd.target.is_none() {
-        println!("Name the Flipper with --port DEVICE or --socket PATH (argus-cli never searches for one)");
+        println!("Choose a Flipper with --port DEVICE or --socket PATH.");
         return ExitCode::from(1);
     }
     let Some(mut bridge) = Bridge::open_default() else {
-        println!("No data folder (HOME or XDG_DATA_HOME) for the datastore");
+        println!("Couldn't find a folder for the datastore. Set HOME or XDG_DATA_HOME.");
         return ExitCode::from(1);
     };
     bridge.on_entry(|e| {
@@ -131,7 +131,7 @@ fn watch(cmd: &super::Cmd, args: &[String]) -> ExitCode {
     match device(cmd, bridge.datastore_path()) {
         Some(Ok(d)) => bridge.attach_device(d),
         Some(Err(e)) => {
-            println!("[device] Cannot open the device: {e}");
+            println!("[device] Couldn't open your Flipper: {e}");
             return ExitCode::from(1);
         }
         None => unreachable!("checked above"),
@@ -157,7 +157,7 @@ fn serve(cmd: &super::Cmd, args: &[String]) -> ExitCode {
     };
     let token = args.get(1).cloned().unwrap_or_default();
     let Some(mut bridge) = Bridge::open_default() else {
-        println!("No data folder (HOME or XDG_DATA_HOME) for the datastore");
+        println!("Couldn't find a folder for the datastore. Set HOME or XDG_DATA_HOME.");
         return ExitCode::from(1);
     };
     // the live event stream on stdout, as the C++ CLI
@@ -186,7 +186,7 @@ fn serve(cmd: &super::Cmd, args: &[String]) -> ExitCode {
         None => {}
         Some(Ok(d)) => bridge.attach_device(d),
         Some(Err(e)) => {
-            println!("Cannot open the device: {e}");
+            println!("Couldn't open your Flipper: {e}");
             server.stop(&mut bridge);
             return ExitCode::from(1);
         }

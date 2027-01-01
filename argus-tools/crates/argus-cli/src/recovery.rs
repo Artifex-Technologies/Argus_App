@@ -41,80 +41,77 @@ impl From<RpcError> for Failure {
 
 impl From<(String, String)> for Failure {
     fn from((code, message): (String, String)) -> Failure {
-        Failure { code, message: format!("region data: {message}") }
+        Failure { code, message: format!("Couldn't get the region data: {message}") }
     }
 }
 
 const USAGE: &str = "argus-cli --dfu-socket PATH recovery COMMAND (the DFU bootloader; JSON on stdout)
 
-  info                     option bytes, FUS state and versions (only reads)
+  info                     show the option bytes, the FUS state, and the versions (only reads)
 
-  These change the device and do nothing without --yes (exit 2, nothing opened):
+  These change your Flipper. They only run with --yes (otherwise exit 2, and nothing is sent):
   exit                     leave the bootloader and start the firmware
   boot normal|dfu          set the boot mode in the option bytes (nBOOT0, nSWBOOT0)
-  firmware FILE.dfu        erase and write a DfuSe file (checked whole first)
+  firmware FILE.dfu        erase and write a DfuSe file (the whole file is checked first)
   radio FILE.bin           erase and write a wireless stack image right below SFSA
   fus start|delete|upgrade|start-stack
                            FUS steps (AN5185): start the FUS, delete the wireless stack,
                            install the image written by radio, start the wireless stack
-  option-bytes FILE        correct the option bytes from a file like Flipper's ob.data:
-                           only its rw fields are written, RDP never
+  option-bytes FILE        correct the option bytes from a file like the ob.data from Flipper:
+                           only its rw fields are written, never RDP
   install-radio RADIO.bin [--port DEVICE]
-                           the developer tab's wireless stack install (the C++ WirelessStackUpdate-
-                           Operation): with --port, the running firmware there is rebooted into its
-                           bootloader first; then recovery boot mode, the FUS steps with the image
-                           below SFSA, then the OS boot mode (the chip starts its firmware)
+                           install a wireless stack, as the Developer tab does. With --port,
+                           the firmware there restarts into its bootloader first. Then your
+                           Flipper goes into recovery boot mode, the FUS installs the image
+                           below SFSA, and the firmware starts again
   install-fus FUS.bin [ADDRESS] [--port DEVICE]
                            the same with a FUS image written at ADDRESS (hex; default 080EC000,
-                           ST's FUS address on Flipper's chip). It invalidates the chip's keys
+                           ST's FUS address on this chip). You'll lose the encryption keys on
+                           your Flipper
   repair FIRMWARE.dfu OB.data [RADIO.bin] [--resources RESOURCES.tgz --port DEVICE]
-                           the C++ app's full repair with local files: recovery boot mode,
-                           the wireless stack (FUS: delete, write, install, check; a failure
-                           there does not stop the repair), the firmware, the option bytes;
-                           the chip then boots its firmware. Waits for the chip after each
-                           reset (at most 30 s), polls the FUS every --poll-ms (1000).
-                           With --resources: then, on the firmware at --port, what finish does
+                           full repair with files from your computer: recovery boot mode, the
+                           wireless stack (if it can't be installed, the repair goes on), the
+                           firmware, and the option bytes. Then the firmware starts. Waits up
+                           to 30 seconds for the chip after each reset, and asks the FUS every
+                           --poll-ms (1000). With --resources, it then does what finish does
+                           on the firmware at --port
   repair-from-server CHANNEL [--port DEVICE]
-                           the C++ app's full repair as its GUI and qFlipper-cli run it: the
-                           files of CHANNEL's latest version on --update-server (full_dfu f7,
-                           the wireless stack from core2_firmware_tgz, ob.data from
-                           scripts_tgz, resources_tgz), each checked against the directory's
-                           SHA-256 and read whole before anything opens (the wireless stack
-                           image must match its manifest's SHA-256); then repair; with --port
-                           also finish with those resources
+                           full repair with the latest version of CHANNEL from --update-server
+                           (full_dfu f7, the wireless stack from core2_firmware_tgz, ob.data
+                           from scripts_tgz, resources_tgz). Every file is checked against its
+                           SHA-256 before anything is opened. With --port, it then does what
+                           finish does with those resources
   legacy-update FIRMWARE.dfu OB.data [RADIO.bin] --resources R.tgz --backup FILE
-                           the C++ app's legacy update (a device without SD card or with old
-                           firmware), with --port and --dfu-socket: /int backed up to FILE
-                           (which must not exist; it stays), a reboot into the bootloader;
-                           with RADIO.bin the repair's steps, else the firmware and a restart
-                           into it; then on the firmware what finish does, with /int restored
-                           from FILE before the restart. Give RADIO.bin only when the device's
-                           wireless stack is older than the image (the C++ app reads both
-                           versions; argus-cli has only the image)
+                           update a Flipper without an SD card or with old firmware. Needs
+                           --port and --dfu-socket. /int is backed up to FILE first (which must
+                           not exist, and is kept). Then your Flipper restarts into the
+                           bootloader and gets the firmware, or with RADIO.bin all the steps of
+                           repair. At the end it does what finish does, and restores /int from
+                           FILE before the restart. Only add RADIO.bin if the wireless stack on
+                           your Flipper is older than the image
   legacy-update-from-server CHANNEL --backup FILE
-                           the same as the C++ app's GUI runs it: the files of CHANNEL's latest
-                           version on --update-server (as repair-from-server), the wireless stack
-                           installed only when the device's (read on --port) is missing, of another
-                           type or older by number than the image's (FirmwareHelper::hasRadioUpdate)
-  finish RESOURCES.tgz     on the firmware at --port (no --dfu-socket): the C++ app's steps
-                           after a repair or update: the resources onto /ext (compared with
-                           /ext/Manifest; only what changed is removed and written), region
-                           data (the development region needs none; for any other the region
-                           bundle is fetched from --update-server before the resources (for
-                           legacy-update before the backup), and its bands for the country the server saw,
-                           else --country, go to /int/.region_data; when neither names one, none
-                           are written and \"region_data\" says what the Flipper does then),
-                           and a restart
+                           the same with the latest version of CHANNEL from --update-server.
+                           The wireless stack is only installed if the one on your Flipper (read
+                           on --port) is missing, of another type, or older
+  finish RESOURCES.tgz     the steps after a repair or update, on the firmware at --port (no
+                           --dfu-socket). Copies the resources to /ext (only files that changed
+                           since /ext/Manifest are deleted and written), writes the region data
+                           to /int/.region_data, and restarts your Flipper. Development region
+                           devices need no region data. For others it's downloaded from
+                           --update-server first, for the country the server names, or else for
+                           --country. Without a country, none is written, and \"region_data\"
+                           says what your Flipper does then
 
-  --dfu-socket PATH        a Unix socket to a DFU bootloader (tests use the fake); USB
-                           recovery is not built into argus-cli
-  --port DEVICE            the Flipper's serial port once its firmware runs (never guessed)
-  --update-server URL      where the region bundle comes from (default Flipper's; https only)
-  --country CC             the country for the region data when the server names none: two
+  --dfu-socket PATH        a Unix socket to a DFU bootloader (the tests use the fake one).
+                           Recovery over USB isn't supported yet
+  --port DEVICE            the serial port of your Flipper once its firmware runs
+  --update-server URL      where the region data comes from (default: Flipper's server; https
+                           only)
+  --country CC             the country for the region data if the server doesn't name one: two
                            letters, such as DE or US
 
-  Exit status: 0 done; 1 failed; 2 usage, or not confirmed with --yes; 3 repaired, but the radio
-  (wireless) stack was not installed (\"ok\": false, \"partial\": true, the reason in \"error\")";
+  Exit status: 0 finished; 1 failed; 2 wrong usage, or --yes is missing; 3 repaired, but the
+  wireless stack wasn't installed (\"ok\": false, \"partial\": true, the reason in \"error\")";
 
 /// The exit status of a repair that did everything but install the wireless stack (the C++ CLI's too).
 const PARTIAL: u8 = 3;
@@ -127,12 +124,12 @@ type Device = flipper_dfu::line::SocketDevice;
 fn read_limited(path: &str, max: u64) -> Result<Vec<u8>, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     if !f.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err(format!("{path} is not a regular file"));
+        return Err(format!("{path} isn't a normal file."));
     }
     let mut data = Vec::new();
     f.take(max + 1).read_to_end(&mut data).map_err(|e| format!("{path}: {e}"))?;
     if data.len() as u64 > max {
-        return Err(format!("{path} is larger than {max} bytes"));
+        return Err(format!("{path} is larger than {max} bytes."));
     }
     Ok(data)
 }
@@ -182,7 +179,7 @@ fn plan(words: &[&str]) -> Result<Plan, (String, String, u8)> {
         ["radio", f] => {
             let data = checked(read_limited(f, MAX_RADIO))?;
             if data.is_empty() {
-                return Err(("file".into(), format!("{f} is empty"), 1));
+                return Err(("file".into(), format!("{f} is empty."), 1));
             }
             Plan::Radio(data)
         }
@@ -204,7 +201,7 @@ fn plan(words: &[&str]) -> Result<Plan, (String, String, u8)> {
                 Some(r) => {
                     let data = checked(read_limited(r, MAX_RADIO))?;
                     if data.is_empty() {
-                        return Err(("file".into(), format!("{r} is empty"), 1));
+                        return Err(("file".into(), format!("{r} is empty."), 1));
                     }
                     Some(data)
                 }
@@ -222,20 +219,20 @@ fn plan(words: &[&str]) -> Result<Plan, (String, String, u8)> {
         ["install-radio" | "install-fus", f, rest @ ..] if rest.len() <= usize::from(words[0] == "install-fus") => {
             let data = checked(read_limited(f, MAX_RADIO))?;
             if data.is_empty() {
-                return Err(("file".into(), format!("{f} is empty"), 1));
+                return Err(("file".into(), format!("{f} is empty."), 1));
             }
             let address = match (words[0], rest.first()) {
                 ("install-radio", _) => None,
                 (_, None) => Some(recovery::FUS_ADDRESS),
                 (_, Some(a)) => Some(
                     u32::from_str_radix(a.trim_start_matches("0x"), 16)
-                        .map_err(|_| ("usage".to_string(), format!("not a hexadecimal address: {a}"), 2))?,
+                        .map_err(|_| ("usage".to_string(), format!("{a} isn't a hexadecimal address."), 2))?,
                 ),
             };
             Plan::Core2(data, address)
         }
-        [] | ["help"] => return Err(usage("recovery needs a command")),
-        _ => return Err(usage(&format!("unknown recovery command: {}", words.join(" ")))),
+        [] | ["help"] => return Err(usage("recovery needs a command.")),
+        _ => return Err(usage(&format!("Unknown recovery command: {}", words.join(" ")))),
     })
 }
 
@@ -314,21 +311,21 @@ pub fn run(cmd: &Cmd) -> ExitCode {
         Err((code, m, status)) => return fail(&code, m, status),
     };
     if matches!(plan, Plan::FromServer(_) | Plan::LegacyFromServer(_)) && cmd.resources.is_some() {
-        return fail("usage", format!("{} takes its resources from the server, not --resources", words[0]), 2);
+        return fail("usage", format!("{} gets its resources from the server. Leave out --resources.", words[0]), 2);
     }
     if let Plan::LegacyFromServer(_) = &plan {
         if cmd.target.is_none() || cmd.dfu_socket.is_none() {
-            return fail("usage", "legacy-update-from-server needs --port DEVICE and --dfu-socket PATH".into(), 2);
+            return fail("usage", "legacy-update-from-server needs --port DEVICE and --dfu-socket PATH.".into(), 2);
         }
         if cmd.backup.is_none() {
-            return fail("usage", "legacy-update needs --backup FILE (where /int is kept)".into(), 2);
+            return fail("usage", "legacy-update needs --backup FILE, the file /int is saved to.".into(), 2);
         }
     }
     if let Plan::FromServer(_) | Plan::LegacyFromServer(_) = &plan {
         if !cmd.yes {
             print(json!({
                 "ok": false, "command": format!("recovery {}", words.join(" ")), "checked": true,
-                "error": {"code": "confirm", "message": format!("recovery {} changes the device; run again with --yes", words.join(" "))},
+                "error": {"code": "confirm", "message": format!("recovery {} changes your Flipper. To do it, run this again with --yes.", words.join(" "))},
             }));
             return ExitCode::from(2);
         }
@@ -346,14 +343,14 @@ pub fn run(cmd: &Cmd) -> ExitCode {
             Err((code, m)) => return fail(&code, m, 1),
         };
         if let Err(e) = dfuse::parse(&files.firmware) {
-            return fail("file", format!("the firmware from the server: {e}"), 1);
+            return fail("file", format!("The firmware from the server can't be used: {e}"), 1);
         }
         if let Err(e) = OptionBytesFile::parse(&files.option_bytes) {
-            return fail("file", format!("the option bytes from the server: {e}"), 1);
+            return fail("file", format!("The option bytes from the server can't be used: {e}"), 1);
         }
         let bundle = match assets::read_bundle(&files.resources[..], &assets::BundleLimits::default()) {
             Ok(b) => b,
-            Err(e) => return fail("file", format!("the resources from the server: {}", e.0), 1),
+            Err(e) => return fail("file", format!("The resources from the server can't be used: {}", e.0), 1),
         };
         if cmd.target.is_some() {
             fetched = Some(bundle);
@@ -369,13 +366,13 @@ pub fn run(cmd: &Cmd) -> ExitCode {
     }
     // the resources (for finish, or a repair that goes on to the firmware) are checked before anything opens
     let bundle = match (&plan, &cmd.resources) {
-        (Plan::Finish, Some(_)) => return fail("usage", "finish takes RESOURCES.tgz as its argument, not --resources".into(), 2),
+        (Plan::Finish, Some(_)) => return fail("usage", "finish needs RESOURCES.tgz right after it, without --resources.".into(), 2),
         (Plan::Finish, None) => Some(read_bundle(Path::new(&words[1]))),
         (Plan::Repair { .. } | Plan::Legacy { .. }, Some(r)) => Some(read_bundle(r)),
         (Plan::Legacy { .. }, None) if legacy_radio.is_none() => {
-            return fail("usage", "legacy-update needs --resources RESOURCES.tgz".into(), 2)
+            return fail("usage", "legacy-update needs --resources RESOURCES.tgz.".into(), 2)
         }
-        (_, Some(_)) => return fail("usage", "--resources goes with recovery repair".into(), 2),
+        (_, Some(_)) => return fail("usage", "--resources only works with recovery repair.".into(), 2),
         (_, None) => None,
     };
     let bundle = match bundle {
@@ -387,21 +384,21 @@ pub fn run(cmd: &Cmd) -> ExitCode {
         let what = words.join(" ");
         print(json!({
             "ok": false, "command": format!("recovery {what}"), "checked": true,
-            "error": {"code": "confirm", "message": format!("recovery {what} changes the device; run again with --yes")},
+            "error": {"code": "confirm", "message": format!("recovery {what} changes your Flipper. To do it, run this again with --yes.")},
         }));
         return ExitCode::from(2);
     }
     if let Plan::Legacy { .. } = &plan {
         match &cmd.backup {
-            None => return fail("usage", "legacy-update needs --backup FILE (where /int is kept)".into(), 2),
-            Some(f) if f.exists() => return fail("file", format!("{} exists; the backup never replaces a file", f.display()), 1),
+            None => return fail("usage", "legacy-update needs --backup FILE, the file /int is saved to.".into(), 2),
+            Some(f) if f.exists() => return fail("file", format!("{} already exists. Use another name for the backup.", f.display()), 1),
             Some(_) => {}
         }
     } else if cmd.backup.is_some() {
-        return fail("usage", "--backup goes with recovery legacy-update".into(), 2);
+        return fail("usage", "--backup only works with recovery legacy-update.".into(), 2);
     }
     if bundle.is_some() && cmd.target.is_none() {
-        return fail("usage", "the steps on the firmware need --port DEVICE (the Flipper once its firmware runs)".into(), 2);
+        return fail("usage", "This also needs --port DEVICE, the serial port of your Flipper once its firmware runs.".into(), 2);
     }
     if let (Plan::Finish, Some(b)) = (&plan, &bundle) {
         return match finish(cmd, b, None, None) {
@@ -413,7 +410,7 @@ pub fn run(cmd: &Cmd) -> ExitCode {
         };
     }
     let Some(path) = &cmd.dfu_socket else {
-        return fail("usage", "recovery needs --dfu-socket PATH; USB recovery is not built into argus-cli".into(), 2);
+        return fail("usage", "recovery needs --dfu-socket PATH. Recovery over USB isn't supported yet.".into(), 2);
     };
     if let (Plan::Legacy { firmware, option_bytes, radio }, Some(bundle)) = (&plan, &bundle) {
         let mut b = SocketBootloader { path: path.to_path_buf(), poll: cmd.poll };
@@ -422,7 +419,7 @@ pub fn run(cmd: &Cmd) -> ExitCode {
         if let Some(image) = &legacy_radio {
             let (version, stack_type) = match firmware_session(cmd).map_err(Failure::from).and_then(|mut s| device_radio(&mut s)) {
                 Ok(v) => v,
-                Err(e) => return fail(&e.code, format!("before the update, on the firmware: {}", e.message), 1),
+                Err(e) => return fail(&e.code, format!("Before the update, on the firmware: {}", e.message), 1),
             };
             let update = flipper_updates::repair::has_radio_update(&version, stack_type, image);
             decided = Some((
@@ -456,7 +453,7 @@ pub fn run(cmd: &Cmd) -> ExitCode {
                 Ok(())
             });
             if let Err(e) = r {
-                return fail(e.code(), format!("rebooting into the bootloader: {e}"), 1);
+                return fail(e.code(), format!("Couldn't restart into the bootloader: {e}"), 1);
             }
             rebooted = true;
         }
@@ -494,7 +491,7 @@ pub fn run(cmd: &Cmd) -> ExitCode {
                         Err(e) => {
                             // the bootloader part is done; say so with the failure
                             out["ok"] = json!(false);
-                            out["error"] = json!({"code": e.code, "message": format!("after the repair, on the firmware: {}", e.message)});
+                            out["error"] = json!({"code": e.code, "message": format!("After the repair, on the firmware: {}", e.message)});
                             print(out);
                             return ExitCode::from(1);
                         }
@@ -563,13 +560,13 @@ fn finish(cmd: &Cmd, bundle: &Bundle, restore: Option<&BackupArchive>, region: O
         }
         Some(Region::NoCountry) => {
             let now = if restore.is_some_and(BackupArchive::has_region_data) {
-                "the Flipper has the region data of the backup".to_string()
+                "your Flipper has the region data from the backup".to_string()
             } else {
-                format!("unless the Flipper still has some from before, {}", assets::without_region_data(builtin))
+                format!("unless your Flipper still has some from before, {}", assets::without_region_data(builtin))
             };
             no_country_json(&format!(
-                "no region data was written: {now}. To name a country (CC: two letters, such as DE or US): argus-cli --country CC \
-                 region FILE, argus-cli --port DEVICE push FILE {} --yes, then restart the Flipper",
+                "no region data was written: {now}. To choose a country (CC is two letters, such as DE or US), run argus-cli \
+                 --country CC region FILE, then argus-cli --port DEVICE push FILE {} --yes, and restart your Flipper.",
                 assets::REGION_DATA_PATH
             ))
         }
@@ -648,24 +645,24 @@ fn legacy_update(
     })();
     let backed_up = match step1 {
         Ok(v) => v,
-        Err(e) => return failed("before the update, on the firmware", &e.code, e.message),
+        Err(e) => return failed("Before the update, on the firmware", &e.code, e.message),
     };
     let archive = match std::fs::File::open(backup)
         .map_err(|e| e.to_string())
         .and_then(|f| flipper_rpc::restore::read_backup(f, &flipper_rpc::restore::ArchiveLimits::default()).map_err(|e| e.0))
     {
         Ok(a) => a,
-        Err(m) => return failed("reading the backup back", "file", m),
+        Err(m) => return failed("Reading the backup", "file", m),
     };
     // in the bootloader
     let (radio_error, written) = match radio {
         Some(image) => match recovery::full_repair(b, firmware, Some(image), option_bytes) {
             Ok(r) => (r.radio_error, matches!(r.option_bytes, OptionBytesOutcome::Written { .. })),
-            Err(e) => return failed("in the bootloader", "device", e.to_string()),
+            Err(e) => return failed("In the bootloader", "device", e.to_string()),
         },
         None => match recovery::firmware_and_leave(b, firmware) {
             Ok(()) => (None, false),
-            Err(e) => return failed("in the bootloader", "device", e.to_string()),
+            Err(e) => return failed("In the bootloader", "device", e.to_string()),
         },
     };
     let mut out = json!({
@@ -678,7 +675,7 @@ fn legacy_update(
         Ok(v) => out["firmware"] = v,
         Err(e) => {
             out["ok"] = json!(false);
-            out["error"] = json!({"code": e.code, "message": format!("after the update, on the firmware: {}; /int is backed up in {}", e.message, backup.display())});
+            out["error"] = json!({"code": e.code, "message": format!("After the update, on the firmware: {}. The backup of /int is in {}.", e.message, backup.display())});
             return (1, out);
         }
     }
