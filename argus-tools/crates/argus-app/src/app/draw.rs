@@ -125,6 +125,24 @@ pub fn svg_path(d: &str) -> Vec<Vec<Pos2>> {
 
 // ------------------------------------------------------------------------------------------------- fills
 
+/// The height of the scan line's rows.
+const ROW: f32 = 8.0;
+/// The rows it trails behind it.
+const TRAIL: usize = 20;
+
+/// The scan line of `GridBackground.qml` after `steps` steps, a row each: a bright line and the rows behind it, dimmer
+/// the longer ago it passed. It starts again at the top when its trail has left `area`.
+pub fn scan_line(p: &Painter, area: Rect, steps: usize, pal: &Palette) {
+    let rows = (area.height() / ROW).ceil() as usize;
+    let head = steps % (rows + TRAIL);
+    for ago in 0..TRAIL.min(head + 1) {
+        let row = Rect::from_min_size(area.min + vec2(0.0, (head - ago) as f32 * ROW), vec2(area.width(), ROW));
+        p.rect_filled(row, 0.0, pal.accent.gamma_multiply(0.14 * (1.0 - ago as f32 / TRAIL as f32).powi(2)));
+    }
+    let line = Rect::from_min_size(area.min + vec2(0.0, (head + 1) as f32 * ROW - 2.0), vec2(area.width(), 2.0));
+    p.rect_filled(line, 0.0, pal.accent.gamma_multiply(0.45));
+}
+
 /// Fills a star-shaped polygon (every point seen from its centroid) with a vertical gradient through `stops`
 /// (`(y, colour)`, top to bottom), as a fan of triangles whose corners take the gradient's colour at their height.
 pub fn gradient_polygon(p: &Painter, pts: &[Pos2], stops: &[(f32, Color32)]) {

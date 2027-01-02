@@ -1,9 +1,8 @@
-//! A small file picker of the app's own, for the dialogs' path fields and the tools' package field: folders and files
-//! of one folder at a time, read with `read_dir` only (nothing is opened), dot files hidden. "Choose" takes the
-//! selected file; for a field that names a new file, "Save here" keeps the name and takes the folder shown. It is drawn
-//! as qFlipper's dialogs and file manager are, so it works the same on any desktop and in the headless tests.
-//! (Yggdrasil's own chooser, Minos, is reached through the FileChooser portal; that needs a D-Bus client the app does
-//! not carry yet.)
+//! "Browse…", for the dialogs' path fields and the tools' package field: the desktop's file chooser where there is one
+//! (`crate::portal`), else a small picker of the app's own. That one shows folders and files of one folder at a time,
+//! read with `read_dir` only (nothing is opened), dot files hidden. "Choose" takes the selected file; for a field that
+//! names a new file, "Save here" keeps the name and takes the folder shown. It is drawn as qFlipper's dialogs and file
+//! manager are, so it works the same on any desktop and in the headless tests.
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +13,7 @@ use super::icons;
 
 use super::{ArgusApp, FieldKind};
 use crate::fonts;
+use crate::portal::{Answer, Ask, Question};
 use crate::theme::Palette;
 
 /// Where a picked path goes.
@@ -55,15 +55,28 @@ fn read(dir: &Path) -> Result<Vec<(String, bool)>, String> {
     Ok(out)
 }
 
+/// The folder (if it exists) and the file name of what a field holds.
+fn split(current: &str) -> (Option<PathBuf>, String) {
+    let p = PathBuf::from(current.trim());
+    if p.is_dir() {
+        return (Some(p), String::new());
+    }
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    (p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf), name)
+}
+
+fn title(save: bool) -> &'static str {
+    if save {
+        "Choose where to save"
+    } else {
+        "Choose a file"
+    }
+}
+
 impl Picker {
     fn new(to: PickFor, save: bool, current: &str, home: &Path) -> Picker {
-        let p = PathBuf::from(current.trim());
-        let (dir, name) = if p.is_dir() {
-            (p, String::new())
-        } else {
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            (p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(|| home.to_path_buf()), name)
-        };
+        let (dir, name) = split(current);
+        let dir = dir.unwrap_or_else(|| home.to_path_buf());
         let mut picker = Picker { to, save, dir: PathBuf::new(), name, entries: Vec::new(), selected: None, error: None };
         picker.go(dir);
         picker
@@ -87,26 +100,81 @@ impl ArgusApp {
         self.picker.is_some()
     }
 
+    /// Whether the desktop's file chooser is open for this app ("Browse…" waits for it).
+    pub fn chooser_open(&self) -> bool {
+        self.chooser.is_some()
+    }
+
+    /// What the field to fill holds now, and whether it names a new file.
+    fn to_fill(&self, to: PickFor) -> Option<(String, bool)> {
+        match to {
+            PickFor::Field(i) => self.dialog.as_ref()?.fields.get(i).map(|f| (f.value.clone(), f.kind == FieldKind::Save)),
+            PickFor::Package => Some((self.tools.package.clone(), false)),
+        }
+    }
+
     pub(super) fn open_picker(&mut self, to: PickFor) {
-        let (current, save) = match to {
-            PickFor::Field(i) => match self.dialog.as_ref().and_then(|d| d.fields.get(i)) {
-                Some(f) => (f.value.clone(), f.kind == FieldKind::Save),
-                None => return,
-            },
-            PickFor::Package => (self.tools.package.clone(), false),
+        let Some(bus) = self.cfg.portal.clone() else { return self.open_own_picker(to) };
+        let Some((current, save)) = self.to_fill(to) else { return };
+        let (folder, name) = split(&current);
+        let question = Question { title: title(save), save, folder: folder.filter(|f| f.is_absolute()), name };
+        self.chooser = Some((to, Ask::start(bus, question, self.waker.clone())));
+    }
+
+    fn open_own_picker(&mut self, to: PickFor) {
+        if let Some((current, save)) = self.to_fill(to) {
+            self.picker = Some(Picker::new(to, save, &current, &self.cfg.home));
+        }
+    }
+
+    /// What the desktop's chooser answered. It closes with the dialog or the tools window it was opened from.
+    pub(super) fn poll_chooser(&mut self, ctx: &egui::Context) {
+        let Some((to, ask)) = &self.chooser else { return };
+        let to = *to;
+        let asker_open = match to {
+            PickFor::Field(_) => self.dialog.is_some(),
+            PickFor::Package => self.tools_open,
         };
-        self.picker = Some(Picker::new(to, save, &current, &self.cfg.home));
+        if !asker_open {
+            self.chooser = None;
+            return;
+        }
+        let Some(answer) = ask.answer() else { return };
+        self.chooser = None;
+        ctx.request_repaint();
+        match answer {
+            Answer::Picked(path) => self.picked(to, path),
+            Answer::Canceled => {}
+            Answer::Elsewhere => self.not_picked(to, "Couldn't use that file. Choose one that's on this computer."),
+            Answer::NoPortal => self.open_own_picker(to),
+        }
     }
 
     fn picked(&mut self, to: PickFor, path: PathBuf) {
-        let text = path.display().to_string();
+        // the fields hold text
+        let Some(text) = path.to_str().map(String::from) else {
+            return self.not_picked(to, "Couldn't use that file because of its name. Rename it, then try again.");
+        };
         match to {
             PickFor::Field(i) => {
-                if let Some(f) = self.dialog.as_mut().and_then(|d| d.fields.get_mut(i)) {
-                    f.value = text;
-                }
+                let Some(d) = &mut self.dialog else { return };
+                let Some(f) = d.fields.get_mut(i) else { return };
+                f.value = text;
+                // said now: the desktop's chooser may just have asked whether to replace it
+                d.error = if f.kind == FieldKind::Save { super::taken(&path) } else { None };
             }
             PickFor::Package => self.tools.package = text,
+        }
+    }
+
+    fn not_picked(&mut self, to: PickFor, why: &str) {
+        match to {
+            PickFor::Field(_) => {
+                if let Some(d) = &mut self.dialog {
+                    d.error = Some(why.into());
+                }
+            }
+            PickFor::Package => self.tools.message = Some(Err(why.into())),
         }
     }
 
@@ -115,7 +183,7 @@ impl ArgusApp {
         let mut done: Option<Option<PathBuf>> = None;
         let resp = super::modal(Id::new("picker"), pal).show(ctx, |ui| {
             ui.set_width(520.0);
-            super::dialog_header(ui, if p.save { "Choose where to save" } else { "Choose a file" }, pal);
+            super::dialog_header(ui, title(p.save), pal);
             egui::Frame::NONE.inner_margin(16).show(ui, |ui| {
                 ui.set_width(520.0 - 32.0);
                 let small = Kind::Small { highlighted: false };

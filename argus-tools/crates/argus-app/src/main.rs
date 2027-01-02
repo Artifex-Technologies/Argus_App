@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use argus_app::discovery::{Discovery, Fixed, Found, Kind, Sysfs};
+use argus_app::portal::Bus;
 use argus_app::single::{self, Instance};
 use argus_app::{app, net::Net, settings, theme, ArgusApp, Config};
 use eframe::egui;
@@ -92,6 +93,7 @@ fn main() -> ExitCode {
         net: Net::new(server, None),
         theme: None,
         yggdrasil_config: theme::yggdrasil_config(),
+        portal: Some(Bus::Session),
         timeout,
         home,
         api_token: String::new(),

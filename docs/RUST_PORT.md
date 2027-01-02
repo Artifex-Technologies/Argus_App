@@ -50,7 +50,7 @@ What talks to the device, by channel:
 | libwdi (`driver-tool/libwdi`) | LGPL-3.0 (`COPYING-LGPL`) | Windows only, not ported |
 | Fonts in `application/assets/fonts` (Born2bSporty, HaxrCorp 4089, ProggySquare, Share Tech, Share Tech Mono) | Checked 2026-11-14: Share Tech and Share Tech Mono SIL OFL 1.1 (their name tables), ProggySquare MIT (byte for byte bluescan/proggyfonts); HaxrCorp 4089 CC BY-SA 3.0 (not GPL-compatible, and a clone of another font); Born2bSportyV2 no licence found | `argus-app` embeds ProggySquare, Share Tech and Share Tech Mono (their licences now sit next to them); in place of HaxrCorp 4089 it embeds m5x7 (Daniel Linssen, CC0), of Born2bSportyV2 Jersey 15 (OFL 1.1), and Pixel Operator (CC0) as egui's body font, in `crates/argus-app/assets/fonts` with their licences and a `NOTICE` |
 | qFlipper's artwork (`application/assets/gfx`: the device picture, dolphin art, logo) | GPL-3.0 with qFlipper; the wordmark, dolphin and logo are Flipper's trademarks and art | `argus-app` draws the device from `flipper.svg`'s path data without its wordmark ("ARGUS" in its place), the plug from `typec.svg`, and the symbolic icons as the pixels they are made of (`app/icons.rs`); no dolphin, wordmark or logo |
-| Rust crates added now | prost, prost-build (Apache-2.0); serialport (MPL-2.0); proptest (MIT/Apache-2.0); serde_json (MIT/Apache-2.0); rusqlite (MIT); libc (MIT/Apache-2.0); md-5 for tests (MIT/Apache-2.0); ureq (MIT/Apache-2.0), rustls and rustls-native-certs (Apache-2.0/ISC/MIT), ring (Apache-2.0 and ISC) for HTTPS; eframe/egui (MIT/Apache-2.0) and png (MIT/Apache-2.0) for the app; the fonts in the row above | All compatible with GPL-3.0 |
+| Rust crates added now | prost, prost-build (Apache-2.0); serialport (MPL-2.0); proptest (MIT/Apache-2.0); serde_json (MIT/Apache-2.0); rusqlite (MIT); libc (MIT/Apache-2.0); md-5 for tests (MIT/Apache-2.0); ureq (MIT/Apache-2.0), rustls and rustls-native-certs (Apache-2.0/ISC/MIT), ring (Apache-2.0 and ISC) for HTTPS; eframe/egui (MIT/Apache-2.0), png (MIT/Apache-2.0) and, on Linux, zbus (MIT; eframe's screen reader link already brings it) for the app; the fonts in the row above | All compatible with GPL-3.0 |
 | Qt's JSON rules (`qjsonparser.cpp`, `qjsonwriter.cpp`, `qlocale_tools.cpp`, Qt 6.12) | LGPL-3.0/GPL | Not copied: `argus-api::qjson` is written from scratch to behave the same, and checked against Qt itself |
 
 ## 3. The order
@@ -800,10 +800,15 @@ orange:
 - Motion as the QML's Behaviors, same durations and curves: overlays and dialogs fade in 150 ms (InOutQuad), the device
   slides between its home and its operation position in 350 ms (InOutQuad), the log drawer opens in 500 ms (InOutQuad),
   the status bar turns red in 150 ms (OutQuad), the connection spinner turns once in 1.5 s, the progress dots step every
-  500 ms, the keypad's long press comes after 350 ms and repeats every 150 ms (`KeypadButton.qml`).
+  500 ms, the keypad's long press comes after 350 ms and repeats every 150 ms (`KeypadButton.qml`). The scan line of
+  `GridBackground.qml` sweeps down over the card's grid in 4 s, behind everything on the card, in the app's pixel look:
+  a bright line that moves by rows of 8 px, its trail dimming behind it. It is there only while the window is in front
+  and visible, not under the console or the tools window, and not with Yggdrasil's Reduce motion or calm mode
+  (`panel.conf`, read at most once a second and only while the line would move).
 - Light: egui asks for frames only while something moves (the progress dots ask for one every 500 ms, the spinner
-  while it turns), the screen stream only repaints on a new frame, and an idle window does no work. qFlipper's grid
-  background sweeps a scanline for ever; here the grid is still. The icons are drawn as one mesh of quads each, the
+  while it turns), and the screen stream only repaints on a new frame. The scan line costs 17 frames a second while the
+  window is in front (qFlipper's runs at the screen's rate for ever); behind other windows, minimized or with reduced
+  motion it asks for none, and an idle window does no work. The icons are drawn as one mesh of quads each, the
   device as a handful of lines and one gradient fan; the fonts add about 0.3 MB to the binary.
 
 **What it does so far.** Devices are found by reading sysfs only (`/sys/class/tty/ttyACM*` and
@@ -880,10 +885,16 @@ the wireless stack versions as text (`QString`'s `<`), so a 1.9.x stack counted 
 and a 1.13.x stack counted as older than 1.2.x; both apps compare them as numbers since 2026-11-13
 (`compare-repair.sh` `legacy-server-1-9`).
 
-A file picker of the app's own (`app/picker.rs`): every path field of a dialog has "Browse…" (a file to read: Choose;
-a new file: "Save here" keeps the name and takes the folder shown), and the tools' package field has one. It reads
-folders with `read_dir` only, hides dot files, and shows paths under the home folder as `~/...`. Yggdrasil's own chooser
-(Minos, through the FileChooser portal) needs a D-Bus client the app does not carry; that is for later.
+Every path field of a dialog has "Browse…", and the tools' package field has one. On Linux it opens the desktop's file
+chooser through the FileChooser portal (`src/portal.rs`; on Yggdrasil that is Minos), starting in the folder the field
+names and, for a new file, with its name. The question runs on a thread of its own, so the window goes on drawing;
+"Browse…" waits until there is an answer. Cancel, or closing the chooser's window, leaves the field as it was. Closing
+the dialog, or the tools window, closes the chooser it opened. Argus never replaces a file on the computer: when the
+chosen name is taken, the dialog says so at once, whatever the chooser asked. Where no portal answers (no session bus,
+no portal, one without a file chooser, none within 10 s, or one that goes away or is replaced while its chooser is
+open), and on other systems, the app's own picker (`app/picker.rs`) opens instead: a file to read: Choose; a new file:
+"Save here" keeps the name and takes the folder shown. It reads folders with `read_dir` only, hides dot files, and shows
+paths under the home folder as `~/...`.
 
 Recovery mode: a device in its bootloader shows as "Recovery mode" (the blue light on the device, no file manager);
 the main button is Repair, as qFlipper's: the files of the selected channel's latest version on the update server
@@ -923,8 +934,9 @@ now has an explicit id; the console tests click right after the console opens.
   `ARGUS_UPDATE_SNAPSHOTS=1` writes them. Snapshots so far: no device (purple, and another accent), home with the device
   information and the live screen, home with an update offered, a confirmation dialog (erase), the full-size screen
   with the keypad, the file manager on the SD card, the end of an operation, recovery mode, the partial-success
-  warning, the Developer tab, the tools window, the picker. The rasteriser gives a pixel centre that lies exactly on an
-  edge two triangles share a little slack, so rounding does not leave gaps a GPU would not leave.
+  warning, the Developer tab, the tools window, the picker, the scan line. The rasteriser gives a pixel centre that lies
+  exactly on an edge two triangles share a little slack, so rounding does not leave gaps a GPU would not leave;
+  see-through shapes get brighter edges by it (the rows of the scan line's trail), which a GPU does not draw.
 - The pictures in `docs/screenshots/` (`tests/screenshots.rs`, a made-up device, drawn at two pixels per point) are taken
   again with `cargo test --locked -p argus-app --test screenshots -- --ignored` in `argus-tools/`.
 - The fake on a Unix socket, session after session, recording every request as it arrives: the app's reads are the
@@ -987,6 +999,14 @@ now has an explicit id; the console tests click right after the console opens.
   (Limbo's HTTP API, playing the sealed guest): one build run for a local folder, built for API 88.2, the app kept in
   the tools' folder and listed with its verdict and the build's log; a build that fails says so and keeps nothing;
   the picker fills a dialog's save field (snapshot `picker.png`).
+- The desktop's file chooser (`tests/chooser.rs`) against a stand-in for the portal on a `dbus-daemon` of the test's own,
+  which can start no services: what it is asked (folder, name, title), a path with spaces and accents back in the field,
+  an answer from another program ignored, both ways to cancel, a name that is taken, a file that is not on this computer,
+  no portal, a portal without a file chooser, one that goes away, one that is replaced, and the chooser closed with its
+  dialog or the tools window.
+- The scan line (`tests/scan_line.rs`): the frames asked for in 20 s counted (17 a second), half a sweep as a snapshot
+  (`scan-line.png`), and no frame asked for and the same picture as before in a window behind, minimized, under the
+  console and with reduced motion. The other tests run with reduced motion.
 
 The real binary also runs in Yggdrasil's headless compositor: Yggdrasil's `packages/compositor/tests/apps.rs`
 (`the_argus_app_opens_reaches_the_fake_flipper_and_closes`) starts `argus-app --socket` against `flipper-fake --socket`
@@ -1020,5 +1040,4 @@ The update, erase and restore have still run only against the fakes.
   it, so a Flipper on USB in recovery mode cannot be repaired from them, and the app never reboots a running one into its
   bootloader. Recovery reaches a bootloader only through `--dfu-socket` (the fake).
 - `argus-cli` has no app install and no date/time set.
-- The app has its own file picker, not the desktop's chooser.
 - The Qt GUI's partial-success screen has not been seen on a screen (the Rust app's is the snapshot `finished-warning.png`).

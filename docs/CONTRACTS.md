@@ -34,5 +34,7 @@ event and capture record shapes are in [SARINA_API.md](SARINA_API.md). Used by: 
 | Contract | Provider | Used here by |
 | --- | --- | --- |
 | `~/.config/yggdrasil/appearance.conf` (the accent colour) | Yggdrasil (docs/CONTRACTS.md there) | `argus-app`'s theme (`crates/argus-app/src/theme.rs`) |
+| `~/.config/yggdrasil/panel.conf` (`reduce_motion`, `calm`) | Yggdrasil | `argus-app`'s scan line, which stays away with either (`crates/argus-app/src/theme.rs`) |
+| `org.freedesktop.portal.FileChooser` (`OpenFile`, `SaveFile`, the `Request`'s `Response` and `Close`) on the session bus | the desktop's portal (on Yggdrasil `yggdrasil-portal`, which shows Minos) | `argus-app`'s "Browse…" (`crates/argus-app/src/portal.rs`); without it the app's own picker |
 | `yggdrasil-compositor --headless` and its control socket | Yggdrasil | `crates/argus-app/smoke-yggdrasil.sh` (the app on the fake, in CI) |
 | Limbo's agent and run bundles (40 KiB cap) | Limbo | the Limbo rebuild of apps (`argus-tools/limbo/README.md`) |
