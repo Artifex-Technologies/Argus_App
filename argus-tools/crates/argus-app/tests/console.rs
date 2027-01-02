@@ -77,7 +77,7 @@ fn the_control_api_starts_and_stops_from_the_app() {
     h.wait("the API", |h| h.app.api_port().is_some() && h.has("Stop API"));
     let port = h.app.api_port().unwrap();
     assert_ne!(port, 44700, "the tests never take the real port");
-    assert!(h.shows(&format!("API :{port}")));
+    assert!(h.shows(&format!("API on port {port}")));
     let pong = ask(port, r#"{"cmd":"ping","id":1,"token":"test-token"}"#);
     assert!(pong.contains("\"pong\":true"), "{pong}");
     let refused = ask(port, r#"{"cmd":"ping","id":2,"token":"wrong"}"#);

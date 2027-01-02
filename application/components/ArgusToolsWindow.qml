@@ -46,6 +46,13 @@ Window {
         default: return Theme.color.lightorange1;
         }
     }
+    function statusText(s) {
+        switch(s) {
+        case "compatible": return qsTr("Compatible");
+        case "incompatible": return qsTr("Won't load");
+        default: return qsTr("Unknown");
+        }
+    }
     function note(text) {
         messages.insert(0, { line: Qt.formatTime(new Date(), "hh:mm:ss") + "  " + text });
         if(messages.count > 200) messages.remove(200, messages.count - 200);
@@ -67,7 +74,7 @@ Window {
         SystemFileDialog.beginOpenDir(SystemFileDialog.LastLocation);
     }
     function askInstall(apps, force) {
-        if(apps.length === 0) { note(qsTr("Nothing selected")); return; }
+        if(apps.length === 0) { note(qsTr("Select an app first")); return; }
         argus.prepareInstall(apps, force);
     }
 
@@ -76,7 +83,7 @@ Window {
     Connections {
         target: win.argus
         function onOperationFinished(op, ok, message) {
-            if(message.length > 0) win.note((ok ? "" : qsTr("FAILED ")) + op + ": " + message);
+            if(message.length > 0) win.note(message);
             if(op === "installPlan" && ok) {
                 win.planItems = win.argus.installPlan.map(function(i) { return Object.assign({}, i); });
                 if(win.planItems.length > 0) planPopup.open();
@@ -129,7 +136,7 @@ Window {
             }
             Rectangle { width: 10; height: 10; radius: 5; color: win.argus.cardReady ? Theme.color.lightgreen : Theme.color.mediumorange1 }
             Label2 {
-                text: win.argus.cardReady ? qsTr("Card: %1").arg(win.argus.cardName) : qsTr("No Flipper connected")
+                text: win.argus.cardReady ? qsTr("SD card: %1").arg(win.argus.cardName) : qsTr("No Flipper is connected")
                 Layout.maximumWidth: 260
             }
             Label2 {
@@ -139,7 +146,7 @@ Window {
             Item { Layout.fillWidth: true }
             BusyIndicator { running: win.argus.busy; implicitWidth: 24; implicitHeight: 24 }
             Label2 {
-                text: win.argus.available ? "" : qsTr("argus-tools binary missing")
+                text: win.argus.available ? "" : qsTr("argus-tools is missing")
                 color: Theme.color.lightred2
                 visible: !win.argus.available
             }
@@ -191,16 +198,16 @@ Window {
                         onClicked: win.openFile([ "Firmware packages (*.tgz *.zip *.tar *.gz *.ths *.fap)", "All files (*)" ],
                                                 function(url) { packagePath.text = url.toString(); win.argus.scanPackage(url.toString()); })
                     }
-                    Field { id: packagePath; Layout.fillWidth: true; placeholderText: qsTr("…or a path to a .tgz / .zip / .tar / resources.ths / .fap") }
-                    Btn { text: qsTr("Scan"); enabled: !win.argus.busy && packagePath.text.length > 0; onClicked: win.argus.scanPackage(packagePath.text) }
+                    Field { id: packagePath; Layout.fillWidth: true; placeholderText: qsTr("…or the path to a .tgz, .zip, .tar, resources.ths, or .fap file") }
+                    Btn { text: qsTr("Open"); enabled: !win.argus.busy && packagePath.text.length > 0; onClicked: win.argus.scanPackage(packagePath.text) }
                 }
                 Label2 {
                     Layout.fillWidth: true
                     text: win.argus.packageReport.package
-                          ? qsTr("%1 (%2) — %3 apps, %4 skipped%5").arg(win.argus.packageReport.package).arg(win.argus.packageReport.format)
+                          ? qsTr("%1 (%2): %3 apps, %4 left out%5").arg(win.argus.packageReport.package).arg(win.argus.packageReport.format)
                                 .arg((win.argus.packageReport.apps || []).length).arg((win.argus.packageReport.skipped || []).length)
-                                .arg(win.argus.packageReport.incomplete ? qsTr(" — INCOMPLETE: a size limit was hit") : "")
-                          : qsTr("Argus opens the package as data only; nothing in it is run. Apps are checked against the device's API with the firmware loader's rule.")
+                                .arg(win.argus.packageReport.incomplete ? qsTr(". The package is too large, so some may be missing.") : "")
+                          : qsTr("Open a firmware package to see its apps and whether they'll load on your Flipper. Nothing in the package is run.")
                     wrapMode: Text.Wrap
                 }
                 Panel {
@@ -227,7 +234,7 @@ Window {
                             Label2 { text: win.sizeText(app.size); Layout.preferredWidth: 70 }
                             Label2 { text: app.manifest ? "API " + app.manifest.api_major + "." + app.manifest.api_minor : "-"; Layout.preferredWidth: 80 }
                             Label2 {
-                                text: app.compat ? app.compat.status : "?"
+                                text: win.statusText(app.compat ? app.compat.status : "")
                                 color: win.statusColor(app.compat ? app.compat.status : "")
                                 Layout.preferredWidth: 100
                                 ToolTip.visible: tipArea.containsMouse
@@ -251,7 +258,7 @@ Window {
                     }
                     Btn { text: qsTr("Clear"); onClicked: win.selectedApps = ({}) }
                     CheckBox { id: forceBox }
-                    Label2 { text: qsTr("Force: also install apps that will not load") }
+                    Label2 { text: qsTr("Install apps that may not load") }
                     Item { Layout.fillWidth: true }
                     Btn {
                         text: qsTr("Install selected…")
@@ -267,7 +274,7 @@ Window {
                 RowLayout {
                     Layout.fillWidth: true
                     Btn {
-                        text: qsTr("Run check-up")
+                        text: qsTr("Check the apps on the SD card")
                         enabled: win.argus.cardReady && !win.argus.busy
                         onClicked: win.argus.runCheckup(win.checkupPackages)
                     }
@@ -277,15 +284,15 @@ Window {
                                                 function(url) { win.checkupPackages = win.checkupPackages.concat([url.toString()]); })
                     }
                     Btn { text: qsTr("Clear packages"); onClicked: win.checkupPackages = [] }
-                    Label2 { Layout.fillWidth: true; text: win.checkupPackages.length ? qsTr("%1 package(s) given").arg(win.checkupPackages.length) : "" }
+                    Label2 { Layout.fillWidth: true; text: win.checkupPackages.length ? qsTr("Packages to look in: %1").arg(win.checkupPackages.length) : "" }
                 }
                 Label2 {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: win.argus.checkupReport.apps
-                          ? qsTr("%1 apps on the card; %2 will not load on API %3, %4 unknown").arg(win.argus.checkupReport.apps.length)
+                          ? qsTr("%1 apps on the SD card: %2 won't load on API %3, %4 unknown").arg(win.argus.checkupReport.apps.length)
                                 .arg(win.argus.checkupReport.incompatible).arg(win.argus.checkupReport.firmware_api).arg(win.argus.checkupReport.unknown)
-                          : qsTr("Reads every app in /ext/apps over USB and checks its manifest and imports against the firmware.")
+                          : qsTr("See whether the apps in /ext/apps will load on your Flipper. Each app is read over USB and checked against the firmware.")
                 }
                 Panel {
                     Layout.fillWidth: true
@@ -336,25 +343,25 @@ Window {
                 Label2 {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: qsTr("Builds the app with ufbt for API %1 inside disposable Limbo guests; app source is never built on this PC. A git URL is cloned in a guest with network, then built in one without. See argus-tools/limbo/README.md for the one-time root setup.").arg(win.argus.firmwareApi)
+                    text: qsTr("Build an app from its source for API %1 in Limbo. The build can't reach your files or the network. A git URL is downloaded first. An administrator has to set this up once: see argus-tools/limbo/README.md.").arg(win.argus.firmwareApi)
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Field { id: rebuildSource; Layout.fillWidth: true; placeholderText: qsTr("https://github.com/owner/repo  or a local app folder (with application.fam)") }
+                    Field { id: rebuildSource; Layout.fillWidth: true; placeholderText: qsTr("https://github.com/owner/repo or an app folder with application.fam") }
                     Btn { text: qsTr("Folder…"); onClicked: win.openDir(function(url) { rebuildSource.text = url.toString(); }) }
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Field { id: rebuildRef; Layout.preferredWidth: 200; placeholderText: qsTr("branch or tag (optional)") }
-                    Field { id: rebuildSubdir; Layout.fillWidth: true; placeholderText: qsTr("app folder inside the repository (optional)") }
-                    Field { id: rebuildCat; Layout.preferredWidth: 140; text: win.rebuildCategory; placeholderText: qsTr("category") }
+                    Field { id: rebuildRef; Layout.preferredWidth: 200; placeholderText: qsTr("Branch or tag (optional)") }
+                    Field { id: rebuildSubdir; Layout.fillWidth: true; placeholderText: qsTr("Folder in the repository (optional)") }
+                    Field { id: rebuildCat; Layout.preferredWidth: 140; text: win.rebuildCategory; placeholderText: qsTr("Category") }
                     Btn {
                         text: qsTr("Build in Limbo")
                         enabled: !win.argus.busy && rebuildSource.text.length > 0
                         onClicked: win.argus.rebuild(rebuildSource.text, rebuildRef.text, rebuildSubdir.text)
                     }
                 }
-                Label2 { visible: win.rebuildTarget.length > 0; text: qsTr("Will replace %1").arg(win.rebuildTarget); color: Theme.color.lightorange3 }
+                Label2 { visible: win.rebuildTarget.length > 0; text: qsTr("This will replace %1").arg(win.rebuildTarget); color: Theme.color.lightorange3 }
                 Panel {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 110
@@ -383,7 +390,7 @@ Window {
                         }
                     }
                 }
-                Label2 { text: qsTr("Build log (from the guest)") }
+                Label2 { text: qsTr("Build log") }
                 Panel {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -408,15 +415,15 @@ Window {
                 spacing: 8
                 RowLayout {
                     Layout.fillWidth: true
-                    Field { id: snapLabel; Layout.preferredWidth: 260; placeholderText: qsTr("label (optional)") }
+                    Field { id: snapLabel; Layout.preferredWidth: 260; placeholderText: qsTr("Label (optional)") }
                     Btn {
-                        text: qsTr("Take snapshot")
+                        text: qsTr("Take a snapshot")
                         enabled: win.argus.cardReady && !win.argus.busy
                         onClicked: win.argus.takeSnapshot(snapLabel.text)
                     }
                     Btn { text: qsTr("Refresh"); onClicked: win.argus.refreshSnapshots() }
                     Item { Layout.fillWidth: true }
-                    Label2 { text: qsTr("Kept in ~/.local/share/argus/snapshots (private; each file stored once)"); color: Theme.color.mediumorange1 }
+                    Label2 { text: qsTr("Saved in ~/.local/share/argus/snapshots"); color: Theme.color.mediumorange1 }
                 }
                 Panel {
                     Layout.fillWidth: true
@@ -436,9 +443,9 @@ Window {
                             Label2 { text: snap.created + " UTC"; Layout.preferredWidth: 170; color: Theme.color.lightorange3 }
                             Label2 { text: snap.label; Layout.preferredWidth: 140 }
                             Label2 { text: qsTr("%1 files, %2").arg(snap.file_count).arg(win.sizeText(snap.total_bytes)); Layout.fillWidth: true }
-                            Btn { text: qsTr("Diff with card"); enabled: win.argus.cardReady && !win.argus.busy; onClicked: win.argus.diffSnapshot(snap.id, "") }
+                            Btn { text: qsTr("Compare with SD card"); enabled: win.argus.cardReady && !win.argus.busy; onClicked: win.argus.diffSnapshot(snap.id, "") }
                             Btn {
-                                text: qsTr("Diff with newest")
+                                text: qsTr("Compare with newest")
                                 enabled: !win.argus.busy && win.argus.snapshots.length > 1 && index > 0
                                 onClicked: win.argus.diffSnapshot(snap.id, win.argus.snapshots[win.argus.snapshots.length - 1].id)
                             }
@@ -449,13 +456,13 @@ Window {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Label2 { text: qsTr("Restore only:") }
-                    Field { id: restorePath; Layout.fillWidth: true; placeholderText: qsTr("a file or folder on the card, e.g. /ext/subghz/garage.sub (empty: the whole card)") }
+                    Label2 { text: qsTr("Only restore:") }
+                    Field { id: restorePath; Layout.fillWidth: true; placeholderText: qsTr("A file or folder, such as /ext/subghz/garage.sub. Leave empty for the whole SD card.") }
                 }
                 Label2 {
                     Layout.fillWidth: true
                     text: win.argus.snapshotDiff.from
-                          ? qsTr("Diff %1 → %2: %3 added, %4 removed, %5 changed, %6 unknown, %7 unchanged").arg(win.argus.snapshotDiff.from).arg(win.argus.snapshotDiff.to)
+                          ? qsTr("%1 → %2: %3 added, %4 removed, %5 changed, %6 unknown, %7 unchanged").arg(win.argus.snapshotDiff.from).arg(win.argus.snapshotDiff.to)
                                 .arg(win.argus.snapshotDiff.added.length).arg(win.argus.snapshotDiff.removed.length).arg(win.argus.snapshotDiff.changed.length)
                                 .arg(win.argus.snapshotDiff.unknown.length).arg(win.argus.snapshotDiff.unchanged)
                           : ""
@@ -481,7 +488,7 @@ Window {
                         delegate: RowLayout {
                             width: ListView.view.width
                             Label2 {
-                                text: modelData.kind
+                                text: modelData.kind.charAt(0).toUpperCase() + modelData.kind.slice(1)
                                 Layout.preferredWidth: 100
                                 color: modelData.kind === "added" ? Theme.color.lightgreen : modelData.kind === "removed" ? Theme.color.lightred2 : Theme.color.lightorange1
                             }
@@ -497,20 +504,20 @@ Window {
                 spacing: 8
                 RowLayout {
                     Layout.fillWidth: true
-                    Btn { text: qsTr("Read from Flipper"); enabled: win.argus.cardReady && !win.argus.busy; onClicked: win.argus.readCapturesFromCard() }
-                    Btn { text: qsTr("Rebuild index"); enabled: !win.argus.busy; onClicked: win.argus.buildCaptureLibrary() }
-                    Btn { text: qsTr("Duplicates"); onClicked: win.argus.findDuplicates() }
+                    Btn { text: qsTr("Read from the SD card"); enabled: win.argus.cardReady && !win.argus.busy; onClicked: win.argus.readCapturesFromCard() }
+                    Btn { text: qsTr("Rebuild the library"); enabled: !win.argus.busy; onClicked: win.argus.buildCaptureLibrary() }
+                    Btn { text: qsTr("Find duplicates"); onClicked: win.argus.findDuplicates() }
                     Field {
                         id: captureQuery
                         Layout.fillWidth: true
-                        placeholderText: qsTr("search: words, kind:nfc, proto:princeton, freq:433.92, uid:04a1, tag:garage")
+                        placeholderText: qsTr("Search: words, kind:nfc, proto:princeton, freq:433.92, uid:04a1, tag:garage")
                         onAccepted: win.argus.searchCaptures(text)
                     }
                     Btn { text: qsTr("Search"); onClicked: win.argus.searchCaptures(captureQuery.text) }
                 }
                 Label2 {
                     Layout.fillWidth: true
-                    text: qsTr("Sub-GHz, infrared, NFC, RFID and iButton files from the card, the console's pulls and every snapshot. The index keeps header facts only; captures never leave this PC.")
+                    text: qsTr("Sub-GHz, infrared, NFC, RFID, and iButton files from the SD card, the console, and your snapshots. They never leave your computer.")
                     color: Theme.color.mediumorange1
                     wrapMode: Text.Wrap
                 }
@@ -551,7 +558,7 @@ Window {
                             anchors.margins: 8
                             spacing: 6
                             readonly property var cap: win.argus.captureDetail.capture
-                            Label2 { text: parent.cap ? parent.cap.name + "  (" + parent.cap.id + ")" : qsTr("Pick a capture"); font.pixelSize: 15 }
+                            Label2 { text: parent.cap ? parent.cap.name + "  (" + parent.cap.id + ")" : qsTr("Select a capture"); font.pixelSize: 15 }
                             Text {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
@@ -564,7 +571,7 @@ Window {
                             RowLayout {
                                 Layout.fillWidth: true
                                 visible: !!parent.cap
-                                Field { id: tagField; Layout.fillWidth: true; placeholderText: qsTr("tag") }
+                                Field { id: tagField; Layout.fillWidth: true; placeholderText: qsTr("Tag") }
                                 Btn { text: qsTr("Add"); onClicked: { win.argus.tagCapture(parent.parent.cap.id, [tagField.text], []); tagField.clear(); } }
                                 Btn { text: qsTr("Remove"); onClicked: { win.argus.tagCapture(parent.parent.cap.id, [], [tagField.text]); tagField.clear(); } }
                             }
@@ -578,7 +585,7 @@ Window {
                                     width: ListView.view.width
                                     wrapMode: Text.Wrap
                                     elide: Text.ElideNone
-                                    text: (modelData.kind === "same_file" ? qsTr("same file: ") : qsTr("same signal: ")) + modelData.paths.join(", ")
+                                    text: (modelData.kind === "same_file" ? qsTr("Same file: ") : qsTr("Same signal: ")) + modelData.paths.join(", ")
                                     color: Theme.color.lightorange3
                                 }
                             }
@@ -613,11 +620,11 @@ Window {
         ColumnLayout {
             anchors.fill: parent
             spacing: 8
-            Label2 { text: qsTr("Install to the Flipper"); font.pixelSize: 16 }
+            Label2 { text: qsTr("Install apps?"); font.pixelSize: 16 }
             Label2 {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Files already on the card are kept unless you tick Overwrite. Refused apps are not written.")
+                text: qsTr("Apps that are already on the SD card are only replaced if you select Replace.")
             }
             Panel {
                 Layout.fillWidth: true
@@ -632,11 +639,11 @@ Window {
                         spacing: 8
                         Label2 { text: modelData.remote; Layout.preferredWidth: 330; elide: Text.ElideMiddle }
                         Label2 {
-                            Layout.preferredWidth: 90
-                            text: modelData.refused ? qsTr("refused") : modelData.exists ? qsTr("exists") : qsTr("new")
+                            Layout.preferredWidth: 110
+                            text: modelData.refused ? qsTr("Can't install") : modelData.exists ? qsTr("On the card") : qsTr("New")
                             color: modelData.refused ? Theme.color.lightred2 : modelData.exists ? Theme.color.lightorange1 : Theme.color.lightgreen
                         }
-                        Label2 { visible: modelData.exists && !modelData.refused; text: qsTr("Overwrite") }
+                        Label2 { visible: modelData.exists && !modelData.refused; text: qsTr("Replace") }
                         CheckBox {
                             visible: modelData.exists && !modelData.refused
                             checked: modelData.overwrite
@@ -670,13 +677,13 @@ Window {
         ColumnLayout {
             anchors.fill: parent
             spacing: 8
-            Label2 { text: qsTr("Restore from %1").arg(restorePopup.plan.snapshot || ""); font.pixelSize: 16 }
+            Label2 { text: qsTr("Restore from %1?").arg(restorePopup.plan.snapshot || ""); font.pixelSize: 16 }
             Label2 {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("%1 file(s) will be OVERWRITTEN on the card and %2 created; %3 already match and are left alone. Nothing is deleted.%4")
+                text: qsTr("Files replaced on the SD card: %1. Files created: %2. Already the same: %3. Nothing is deleted.%4")
                         .arg(restorePopup.plan.overwrites || 0).arg(restorePopup.plan.creates || 0).arg(restorePopup.plan.same || 0)
-                        .arg((restorePopup.plan.missing_objects || []).length ? qsTr(" %1 file(s) cannot be restored (missing from the store).").arg(restorePopup.plan.missing_objects.length) : "")
+                        .arg((restorePopup.plan.missing_objects || []).length ? qsTr(" Files that can't be restored because they're missing from the snapshot: %1.").arg(restorePopup.plan.missing_objects.length) : "")
             }
             Panel {
                 Layout.fillWidth: true
@@ -690,7 +697,7 @@ Window {
                         width: ListView.view.width
                         Label2 {
                             Layout.preferredWidth: 150
-                            text: modelData.action === "create" ? qsTr("create") : qsTr("OVERWRITE")
+                            text: modelData.action === "create" ? qsTr("Create") : qsTr("Replace")
                             color: modelData.action === "create" ? Theme.color.lightgreen : Theme.color.lightred2
                         }
                         Label2 { text: modelData.remote; Layout.fillWidth: true; elide: Text.ElideMiddle }
@@ -703,7 +710,7 @@ Window {
                 Item { Layout.fillWidth: true }
                 Btn { text: qsTr("Cancel"); onClicked: restorePopup.close() }
                 Btn {
-                    text: qsTr("Restore (overwrite %1)").arg(restorePopup.plan.overwrites || 0)
+                    text: qsTr("Restore (replace %1)").arg(restorePopup.plan.overwrites || 0)
                     onClicked: { restorePopup.close(); win.argus.runRestore(); }
                 }
             }

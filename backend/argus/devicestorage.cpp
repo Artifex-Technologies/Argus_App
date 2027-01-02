@@ -66,7 +66,7 @@ void LocalDeviceStorage::listTree(const QString &root, ListDone done)
     const auto local = localPath(root);
     QTimer::singleShot(0, this, [=, this]() {
         if(local.isEmpty() || !QFileInfo(local).isDir()) {
-            done(false, QStringLiteral("no such folder: %1").arg(root), {});
+            done(false, QStringLiteral("There's no folder %1.").arg(root), {});
             return;
         }
         QList<RemoteEntry> entries;
@@ -88,11 +88,11 @@ void LocalDeviceStorage::read(const QString &remote, const QString &localPathOut
     const auto src = localPath(remote);
     QTimer::singleShot(0, this, [=, this]() {
         if(src.isEmpty() || !QFileInfo(src).isFile()) {
-            done(false, QStringLiteral("no such file: %1").arg(remote));
+            done(false, QStringLiteral("There's no file %1.").arg(remote));
             return;
         }
         QFile::remove(localPathOut);
-        done(QFile::copy(src, localPathOut), QStringLiteral("copy failed"));
+        done(QFile::copy(src, localPathOut), QStringLiteral("couldn't copy the file."));
     });
 }
 
@@ -101,11 +101,11 @@ void LocalDeviceStorage::write(const QString &localPathIn, const QString &remote
     const auto dst = localPath(remote);
     QTimer::singleShot(0, this, [=, this]() {
         if(dst.isEmpty() || !QFileInfo(QFileInfo(dst).absolutePath()).isDir()) {
-            done(false, QStringLiteral("no folder for %1").arg(remote));
+            done(false, QStringLiteral("There's no folder for %1.").arg(remote));
             return;
         }
         QFile::remove(dst);
-        done(QFile::copy(localPathIn, dst), QStringLiteral("write failed"));
+        done(QFile::copy(localPathIn, dst), QStringLiteral("couldn't write the file."));
     });
 }
 
@@ -137,7 +137,7 @@ void LocalDeviceStorage::mkpath(const QString &remote, Done done)
 {
     const auto p = localPath(remote);
     QTimer::singleShot(0, this, [=, this]() {
-        done(!p.isEmpty() && QDir().mkpath(p), QStringLiteral("mkdir failed"));
+        done(!p.isEmpty() && QDir().mkpath(p), QStringLiteral("couldn't create the folder."));
     });
 }
 
@@ -158,7 +158,7 @@ RpcDeviceStorage::RpcDeviceStorage(FlipperZero *device, QObject *parent):
 
 QString RpcDeviceStorage::name() const
 {
-    return m_device.isNull() ? QStringLiteral("no device") : QStringLiteral("Flipper");
+    return m_device.isNull() ? QStringLiteral("No Flipper") : QStringLiteral("Flipper");
 }
 
 static void later(QObject *ctx, std::function<void()> f)
@@ -169,7 +169,7 @@ static void later(QObject *ctx, std::function<void()> f)
 void RpcDeviceStorage::listTree(const QString &root, ListDone done)
 {
     if(m_device.isNull() || !isSafeDevicePath(root)) {
-        later(this, [=, this]() { done(false, QStringLiteral("no device or bad path"), {}); });
+        later(this, [=, this]() { done(false, QStringLiteral("No Flipper is connected, or the path is wrong."), {}); });
         return;
     }
     auto *op = new GetFileTreeOperation(m_device->rpc(), m_device->deviceState(), root.toUtf8(), this);
@@ -193,7 +193,7 @@ void RpcDeviceStorage::listTree(const QString &root, ListDone done)
 void RpcDeviceStorage::read(const QString &remote, const QString &localPath, Done done)
 {
     if(m_device.isNull() || !isSafeDevicePath(remote)) {
-        later(this, [=, this]() { done(false, QStringLiteral("no device or bad path")); });
+        later(this, [=, this]() { done(false, QStringLiteral("No Flipper is connected, or the path is wrong.")); });
         return;
     }
     auto *file = new QFile(localPath, this);
@@ -208,7 +208,7 @@ void RpcDeviceStorage::read(const QString &remote, const QString &localPath, Don
 void RpcDeviceStorage::write(const QString &localPath, const QString &remote, Done done)
 {
     if(m_device.isNull() || !isSafeDevicePath(remote)) {
-        later(this, [=, this]() { done(false, QStringLiteral("no device or bad path")); });
+        later(this, [=, this]() { done(false, QStringLiteral("No Flipper is connected, or the path is wrong.")); });
         return;
     }
     auto *file = new QFile(localPath, this);
@@ -248,7 +248,7 @@ void RpcDeviceStorage::md5(const QString &remote, Md5Done done)
 void RpcDeviceStorage::mkpath(const QString &remote, Done done)
 {
     if(m_device.isNull() || !isSafeDevicePath(remote)) {
-        later(this, [=, this]() { done(false, QStringLiteral("no device or bad path")); });
+        later(this, [=, this]() { done(false, QStringLiteral("No Flipper is connected, or the path is wrong.")); });
         return;
     }
     auto *op = m_device->utility()->createPath(remote.toUtf8());

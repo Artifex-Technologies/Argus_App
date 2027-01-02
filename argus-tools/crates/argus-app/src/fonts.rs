@@ -9,7 +9,8 @@
 //!
 //! Each pixel font is used only at a whole multiple of its pixel grid (m5x7 and Pixel Operator: 16 px, Jersey 15:
 //! 15 px), without hinting and with glyphs on whole pixels, so its pixels stay square and sharp. egui's own fonts stay
-//! behind them for any character they lack; [`pixel_text`] spells the ellipsis, which m5x7 lacks, as three dots.
+//! behind them for any character they lack; [`pixel_text`] spells the ellipsis and the curly quotation marks, which m5x7 lacks,
+//! as three dots and straight ones.
 
 use std::sync::Arc;
 
@@ -32,9 +33,10 @@ pub fn label() -> FontId {
     FontId::new(32.0, FontFamily::Name(PIXEL.into()))
 }
 
-/// Text for the [`PIXEL`] font in capitals, as qFlipper's labels and buttons are, with the ellipsis spelled out.
+/// Text for the [`PIXEL`] font in capitals, as qFlipper's labels and buttons are, with the ellipsis spelled out and
+/// straight quotation marks (the font has no curly ones).
 pub fn pixel_text(text: &str) -> String {
-    text.to_uppercase().replace('…', "...")
+    text.to_uppercase().replace('…', "...").replace(['“', '”'], "\"")
 }
 
 pub fn sporty(size: f32) -> FontId {

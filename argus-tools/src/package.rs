@@ -200,7 +200,7 @@ impl Ctx<'_> {
                 self.limits.total_bytes
             ));
         } else {
-            self.skip(path, format!("unreadable: {e}"));
+            self.skip(path, format!("couldn't be read: {e}"));
         }
     }
 
@@ -218,12 +218,12 @@ impl Ctx<'_> {
             return;
         }
         if data.len() as u64 > cap {
-            self.skip(&shown, format!("larger than {cap} bytes; no Flipper app is that big"));
+            self.skip(&shown, format!("larger than {cap} bytes, too big for a Flipper app"));
             return;
         }
         match self.record(name, &shown, &data) {
             Ok(entry) => self.report.apps.push(entry),
-            Err(e) => self.skip(&shown, format!("could not store: {e}")),
+            Err(e) => self.skip(&shown, format!("couldn't be saved: {e}")),
         }
     }
 
@@ -286,7 +286,7 @@ fn write_new(path: &Path, data: &[u8]) -> Result<()> {
             if meta.file_type().is_file() && meta.len() == data.len() as u64 {
                 Ok(())
             } else {
-                Err(Error::new("store_conflict", format!("{} exists and is not this app", path.display())))
+                Err(Error::new("store_conflict", format!("{} already exists and isn't this app.", path.display())))
             }
         }
         Err(e) => Err(e.into()),
@@ -324,7 +324,7 @@ fn looks_nested(name: &str) -> bool {
 /// Process a stream of unknown kind (the content of an entry or a decompressed layer).
 fn stream(ctx: &mut Ctx, r: &mut dyn Read, depth: u32, outer: &str, top_name: &EntryName) -> Result<()> {
     if depth > ctx.limits.depth {
-        ctx.skip(outer, "nested too deep");
+        ctx.skip(outer, "too many archives inside each other");
         return Ok(());
     }
     let mut head = [0u8; 512];
@@ -363,11 +363,12 @@ fn stream(ctx: &mut Ctx, r: &mut dyn Read, depth: u32, outer: &str, top_name: &E
             ctx.take_app(top_name, "", &mut (&head[..n]).chain(r));
             Ok(())
         }
-        Kind::Unknown if depth == 0 => {
-            Err(Error::new("unknown_format", "not a firmware package Argus knows (expected .tgz, .zip, .tar, resources.ths or a .fap)"))
-        }
+        Kind::Unknown if depth == 0 => Err(Error::new(
+            "unknown_format",
+            "This isn't a firmware package that can be opened. Choose a .tgz, .zip, .tar, resources.ths, or .fap file.",
+        )),
         Kind::Unknown => {
-            ctx.skip(outer, "not an archive Argus knows; skipped");
+            ctx.skip(outer, "unknown kind of archive");
             Ok(())
         }
     }
@@ -379,7 +380,7 @@ fn spool(ctx: &mut Ctx, r: &mut dyn Read, outer: &str) -> Result<Option<File>> {
     let cap = ctx.limits.nested_bytes;
     match io::copy(&mut r.take(cap + 1), &mut f) {
         Ok(n) if n > cap => {
-            ctx.skip(outer, format!("nested archive larger than {cap} bytes"));
+            ctx.skip(outer, format!("the archive inside is larger than {cap} bytes"));
             Ok(None)
         }
         Ok(_) => {
@@ -427,13 +428,13 @@ fn tar_entries(ctx: &mut Ctx, r: &mut dyn Read, depth: u32, outer: &str) -> Resu
         }
         if ty.is_symlink() || ty.is_hard_link() {
             if is_app_name(&name) {
-                ctx.skip(&shown, "a link, not a file: skipped");
+                ctx.skip(&shown, "a link, not a file");
             }
             continue;
         }
         if !(ty.is_file() || ty.is_contiguous()) {
             if is_app_name(&name) {
-                ctx.skip(&shown, "not a regular file: skipped");
+                ctx.skip(&shown, "not a normal file");
             }
             continue;
         }
@@ -455,7 +456,7 @@ fn zip_entries(ctx: &mut Ctx, f: File, depth: u32, outer: &str) -> Result<()> {
     let mut zip = match zip::ZipArchive::new(f) {
         Ok(z) => z,
         Err(e) => {
-            ctx.skip(if outer.is_empty() { "(package)" } else { outer }, format!("not a readable zip: {e}"));
+            ctx.skip(if outer.is_empty() { "(package)" } else { outer }, format!("the .zip file can't be read: {e}"));
             return Ok(());
         }
     };
@@ -483,7 +484,7 @@ fn zip_entries(ctx: &mut Ctx, f: File, depth: u32, outer: &str) -> Result<()> {
         let is_link = file.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000);
         if is_link || file.encrypted() {
             if is_app_name(&name) {
-                ctx.skip(&shown, if is_link { "a link, not a file: skipped" } else { "encrypted: skipped" });
+                ctx.skip(&shown, if is_link { "a link, not a file" } else { "encrypted" });
             }
             continue;
         }
@@ -503,7 +504,7 @@ fn zip_entries(ctx: &mut Ctx, f: File, depth: u32, outer: &str) -> Result<()> {
 pub fn scan(package: &Path, out_dir: &Path, limits: Limits, fw: Option<FirmwareApi>) -> Result<Report> {
     let meta = std::fs::metadata(package)?;
     if !meta.is_file() {
-        return Err(Error::new("not_a_file", "the package is not a regular file"));
+        return Err(Error::new("not_a_file", "The package isn't a normal file."));
     }
     std::fs::create_dir_all(out_dir)?;
     let package_sha256 = {

@@ -111,7 +111,7 @@ void Cli::initParser()
     m_options.append(QCommandLineOption({QStringLiteral("c"), QStringLiteral("update-channel")}, QStringLiteral("Update channel for Firmware Update/Repair"), globalPrefs->firmwareUpdateChannel()));
 
     m_parser.setApplicationDescription(QStringLiteral("A text mode non-interactive qFlipper counterpart. Run without arguments to quickly perform Firmware Update/Repair.\n"
-                                                      "Exit codes: 0 done, 3 done but the radio (wireless) stack was not installed, 255 failed."));
+                                                      "Exit codes: 0 done, 3 done but the wireless stack wasn't installed, 255 failed."));
 
     m_parser.addOptions(m_options);
     m_parser.addVersionOption();
@@ -261,7 +261,7 @@ void Cli::beginFirmware()
     // A .tgz is an update package for the device's own updater (FlipperZero::installFirmware
     // takes it, as the GUI's "install from file" does); a .dfu goes through recovery mode.
     if(!arg.endsWith(QStringLiteral(".dfu"), Qt::CaseInsensitive) && !arg.endsWith(QStringLiteral(".tgz"))) {
-        qCCritical(LOG_CLI) << "Please provide a firmware file in DFUse format, or an update package (.tgz).";
+        qCCritical(LOG_CLI) << "That isn't a firmware file (.dfu) or an update package (.tgz).";
         std::exit(-1);
     }
 

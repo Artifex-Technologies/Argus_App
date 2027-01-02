@@ -43,7 +43,7 @@ Rectangle {
             spacing: 10
 
             Text {
-                text: qsTr("Chymaera Console")
+                text: qsTr("Chymaera console")
                 color: Theme.color.lightorange2
                 font.pixelSize: 18
                 font.family: "Share Tech Mono"
@@ -59,7 +59,7 @@ Rectangle {
                 font.pixelSize: 13
                 font.family: "Share Tech Mono"
                 text: Chymaera.serverRunning
-                      ? qsTr("API :%1").arg(Chymaera.serverPort)
+                      ? qsTr("API on port %1").arg(Chymaera.serverPort)
                       : qsTr("API off")
             }
         }
@@ -182,7 +182,7 @@ Rectangle {
             TextField {
                 id: noteField
                 Layout.fillWidth: true
-                placeholderText: qsTr("Log a note…")
+                placeholderText: qsTr("Add a note…")
                 color: Theme.color.lightorange2
                 font.family: "Share Tech Mono"
                 background: Rectangle {

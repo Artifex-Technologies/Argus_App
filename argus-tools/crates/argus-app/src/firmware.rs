@@ -27,7 +27,7 @@ impl UpdateState {
     pub fn button(&self) -> &'static str {
         match self {
             UpdateState::Unknown => "No data",
-            UpdateState::Checking => "Checking...",
+            UpdateState::Checking => "Checking…",
             UpdateState::Error(_) => "Try again",
             UpdateState::CanRepair => "Repair",
             UpdateState::CanUpdate => "Update",
@@ -42,10 +42,10 @@ impl UpdateState {
 
     pub fn tooltip(&self) -> &'static str {
         match self {
-            UpdateState::CanRepair => "Repair a broken firmware installation. May erase your progress and settings.",
-            UpdateState::CanUpdate => "Update the device to the latest version",
+            UpdateState::CanRepair => "Repair broken firmware. This may erase your progress and settings.",
+            UpdateState::CanUpdate => "Update your Flipper to the latest version",
             UpdateState::CanInstall => "Install firmware from the selected update channel",
-            UpdateState::Error(_) => "Check the connection and try again",
+            UpdateState::Error(_) => "Check your internet connection and try again",
             _ => "",
         }
     }
@@ -159,7 +159,7 @@ pub fn channel_label(channel: &str, version: &str) -> String {
 /// it (the Qt app's `customFirmwareWarning`).
 pub fn fork_warning(info: &DeviceInfo) -> Option<String> {
     (!info.fork.is_empty() && info.fork != "Official")
-        .then(|| format!("This replaces the {} firmware ({}) on this device.", info.fork, info.firmware_version))
+        .then(|| format!("This replaces the {} firmware ({}) on your Flipper.", info.fork, info.firmware_version))
 }
 
 #[cfg(test)]

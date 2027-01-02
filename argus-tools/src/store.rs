@@ -39,7 +39,7 @@ pub fn mkdir_private(p: &Path) -> Result<()> {
 
 /// Write `data` to `path` through a temporary file and a rename, so readers never see half a file.
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    let dir = path.parent().ok_or_else(|| Error::new("bad_path", "no parent folder"))?;
+    let dir = path.parent().ok_or_else(|| Error::new("bad_path", "This path has no parent folder."))?;
     let mut tmp = tempfile::Builder::new().prefix(".tmp-").tempfile_in(dir)?;
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
@@ -107,7 +107,7 @@ impl Store {
     pub fn put_file(&self, path: &Path) -> Result<ObjectInfo> {
         let meta = fs::symlink_metadata(path)?;
         if !meta.file_type().is_file() {
-            return Err(Error::new("not_a_file", format!("{} is not a regular file", path.display())));
+            return Err(Error::new("not_a_file", format!("{} isn't a normal file.", path.display())));
         }
         self.put_reader(&mut File::open(path)?)
     }

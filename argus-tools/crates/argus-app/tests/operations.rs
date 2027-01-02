@@ -22,7 +22,7 @@ fn connect(name: &str, fake: FakeFlipper, opts: Options) -> (Harness, Fake) {
 
 fn actions(h: &mut Harness) {
     h.click("Actions");
-    h.wait("the actions", |h| h.has("Backup"));
+    h.wait("the actions", |h| h.has("Back up"));
 }
 
 fn cancel(h: &mut Harness, fake: &Fake) {
@@ -49,16 +49,16 @@ fn backup_writes_int_to_a_new_archive_after_its_dialog() {
     let (mut h, fake) = connect("backup", FakeFlipper::standard(), Options::default());
     actions(&mut h);
     let out = h.dir.join("home/b.tgz");
-    h.click("Backup");
+    h.click("Back up");
     h.set_field(0, out.to_str().unwrap());
     cancel(&mut h, &fake);
     assert!(!out.exists());
-    h.click("Backup");
+    h.click("Back up");
     h.set_field(0, out.to_str().unwrap());
-    h.click("Backup");
+    h.click("Back up");
     finished(&mut h);
     h.settle();
-    assert!(h.shows("Success!") && h.shows("Operation has finished successfully."));
+    assert!(h.shows("Finished"));
     h.snapshot("finished");
     let archive = flipper_rpc::restore::read_backup(std::fs::File::open(&out).unwrap(), &Default::default()).unwrap();
     assert_eq!(archive.files(), 4, "/int's four files");
@@ -135,7 +135,7 @@ fn a_hostile_backup_is_refused_before_anything_is_sent() {
     h.click("Restore");
     h.wait("the error", |h| matches!(h.app.stage(), Stage::Error { .. }));
     h.settle();
-    assert!(h.shows("Restore Failed"));
+    assert!(h.shows("Couldn't restore"));
     assert!(fake.changes().is_empty());
     h.click("Back");
     h.settle();
@@ -147,7 +147,7 @@ fn erase_needs_its_dialog_and_resets_the_device() {
     let (mut h, fake) = connect("erase", FakeFlipper::standard(), Options::default());
     actions(&mut h);
     h.click("Erase");
-    assert!(h.shows("Erase device?"));
+    assert!(h.shows("Erase your Flipper?"));
     h.settle();
     h.snapshot("dialog-erase");
     cancel(&mut h, &fake);
@@ -164,7 +164,7 @@ fn an_update_from_a_file_goes_through_the_devices_updater() {
     let file = h.dir.join("home/update.tgz");
     std::fs::write(&file, archives::update_package(true)).unwrap();
     h.click("Install from file");
-    assert!(h.shows("This replaces the Argus firmware (ARG-1.5.1r2) on this device."), "the fork warning");
+    assert!(h.shows("This replaces the Argus firmware (ARG-1.5.1r2) on your Flipper."), "the fork warning");
     h.set_field(0, file.to_str().unwrap());
     cancel(&mut h, &fake);
     h.click("Install from file");
@@ -211,7 +211,7 @@ fn an_update_from_the_server_needs_its_dialog_and_writes_the_region_data() {
     assert!(h.shows("Release 9.9.9"));
     h.snapshot("home-install");
     h.click("INSTALL");
-    assert!(h.shows("Update firmware?") && h.shows("This replaces the Argus firmware (ARG-1.5.1r2) on this device."));
+    assert!(h.shows("Update your Flipper?") && h.shows("This replaces the Argus firmware (ARG-1.5.1r2) on your Flipper."));
     cancel(&mut h, &fake);
     let fetched = |s: &UpdateServer| s.requests.lock().unwrap().iter().filter(|r| r.contains("update-test.tgz")).count();
     assert_eq!(fetched(&server), 0, "nothing is downloaded before the dialog is confirmed");
@@ -242,9 +242,12 @@ fn an_update_without_a_country_keeps_the_region_data_and_says_so() {
     fake.wait_ended(1);
     assert_eq!(region_line(&fake.last_dump().unwrap()), region_with(REGION_FILE).as_deref());
     let Stage::Finished { warning: Some(w) } = h.app.stage().clone() else { panic!("{:?}", h.app.stage()) };
-    assert!(w.contains("named no country") && w.contains("keeps the region data it has") && w.contains("argus-cli --country CC"), "{w}");
+    assert!(
+        w.contains("didn't say which country") && w.contains("keeps the region data it has") && w.contains("argus-cli --country CC"),
+        "{w}"
+    );
     h.settle();
-    assert!(h.shows("Done, with a warning") && h.shows(&w));
+    assert!(h.shows("Finished with a warning") && h.shows(&w));
     // the words stay readable in the log
     h.click("CONTINUE");
     h.click("LOGS");
@@ -259,7 +262,7 @@ fn an_unreachable_server_says_so_and_can_be_tried_again() {
     // the default test address: nothing listens there
     let mut h = Harness::new(&dir, vec![socket_device(&fake.sock)], Options { check_updates: true, ..Options::default() });
     h.wait("the error", |h| h.has("TRY AGAIN"));
-    assert!(h.shows("Cannot connect to update server"));
+    assert!(h.shows("Couldn't connect to the update server"));
     h.click("TRY AGAIN");
     h.wait("the error again", |h| h.has("TRY AGAIN"));
     assert!(fake.changes().is_empty());

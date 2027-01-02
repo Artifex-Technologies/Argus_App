@@ -27,7 +27,7 @@ AbstractOverlay {
         anchors.horizontalCenter: parent.horizontalCenter
 
         color: overlay.warning.length > 0 ? Theme.color.lightred2 : Theme.color.lightorange2
-        text: overlay.warning.length > 0 ? qsTr("Done, with a warning") : qsTr("Success!")
+        text: overlay.warning.length > 0 ? qsTr("Finished with a warning") : qsTr("Success!")
     }
 
     TextLabel {

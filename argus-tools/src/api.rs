@@ -137,7 +137,7 @@ pub fn check(info: &FapInfo, fw: &FirmwareApi, table: Option<&SymbolTable>) -> C
             Status::Incompatible,
             "manifest_oversized",
             format!(
-                "the .fapmeta section is {} bytes; the firmware's loader copies all of it into an {}-byte buffer, so loading it would overwrite device memory",
+                "Its .fapmeta section is {} bytes, but the firmware only has room for {}. Loading it would overwrite memory on your Flipper.",
                 m.section_size, MANIFEST_V1_SIZE
             ),
         );
@@ -145,13 +145,17 @@ pub fn check(info: &FapInfo, fw: &FirmwareApi, table: Option<&SymbolTable>) -> C
         return c;
     }
     if !m.is_valid() {
-        return mk(Status::Incompatible, "invalid_manifest", "the manifest's magic or version is wrong; the loader rejects it".into());
+        return mk(
+            Status::Incompatible,
+            "invalid_manifest",
+            "Its manifest has the wrong magic number or version, so your Flipper won't load it.".into(),
+        );
     }
     if m.hardware_target != fw.target {
         return mk(
             Status::Incompatible,
             "target_mismatch",
-            format!("built for hardware target {}, the device is target {}", m.hardware_target, fw.target),
+            format!("Built for hardware target {}, but your Flipper is target {}.", m.hardware_target, fw.target),
         );
     }
     if m.api_major < fw.major {
@@ -159,7 +163,7 @@ pub fn check(info: &FapInfo, fw: &FirmwareApi, table: Option<&SymbolTable>) -> C
             Status::Incompatible,
             "api_too_old",
             format!(
-                "built for API {} (major {}); the firmware is API {} and needs major {}",
+                "Built for API {} (major {}), but the firmware is API {} and needs major {}.",
                 m.api_text(),
                 m.api_major,
                 fw.text(),
@@ -172,7 +176,7 @@ pub fn check(info: &FapInfo, fw: &FirmwareApi, table: Option<&SymbolTable>) -> C
             Status::Incompatible,
             "api_too_new",
             format!(
-                "built for API {} (major {}); the firmware is API {} and needs major {}",
+                "Built for API {} (major {}), but the firmware is API {} and needs major {}.",
                 m.api_text(),
                 m.api_major,
                 fw.text(),
@@ -188,7 +192,7 @@ pub fn check(info: &FapInfo, fw: &FirmwareApi, table: Option<&SymbolTable>) -> C
                 Status::Compatible,
                 "ok",
                 format!(
-                    "API major {} matches and all {} imported symbols are exported by API {}",
+                    "The API major {} matches, and API {2} has all {1} symbols the app uses.",
                     m.api_major,
                     info.imports.len(),
                     fw.text()
@@ -203,7 +207,10 @@ pub fn check(info: &FapInfo, fw: &FirmwareApi, table: Option<&SymbolTable>) -> C
             let mut c = mk(
                 Status::Unknown,
                 "plugin_host_symbols",
-                format!("a plugin: {} of its imported symbols are not firmware exports and must come from its host app", missing.len()),
+                format!(
+                    "This is a plugin. {} of the symbols it uses aren't in the firmware and have to come from the app it belongs to.",
+                    missing.len()
+                ),
             );
             c.missing_count = missing.len();
             c.missing_symbols = missing.into_iter().take(20).cloned().collect();
@@ -214,7 +221,7 @@ pub fn check(info: &FapInfo, fw: &FirmwareApi, table: Option<&SymbolTable>) -> C
             Status::Incompatible,
             "missing_symbols",
             format!(
-                "API major matches, but {} of its {} imported symbols are not exported by API {} (built for a newer minor or for another firmware)",
+                "The API major matches, but {} of the {} symbols it uses aren't in API {}. It was built for a newer version or for another firmware.",
                 missing.len(),
                 info.imports.len(),
                 fw.text()
@@ -230,14 +237,17 @@ pub fn check(info: &FapInfo, fw: &FirmwareApi, table: Option<&SymbolTable>) -> C
         mk(
             Status::Compatible,
             "ok",
-            format!("API major {} matches and its minor {} is not newer than the firmware's {}", m.api_major, m.api_minor, fw.minor),
+            format!(
+                "The API major {} matches, and the firmware is new enough (the app needs minor {}, the firmware has {}).",
+                m.api_major, m.api_minor, fw.minor
+            ),
         )
     } else {
         mk(
             Status::Unknown,
             "minor_newer_unchecked",
             format!(
-                "API major matches, but it was built for minor {} and the firmware has {}: it loads only if every symbol it uses exists, and Argus has no symbol table for API {}",
+                "The API major matches, but it was built for minor {} and the firmware has {}. It only loads if the firmware has every symbol it uses, and that can't be checked for API {}.",
                 m.api_minor,
                 fw.minor,
                 fw.text()
@@ -251,7 +261,7 @@ pub fn not_a_fap(fw: &FirmwareApi, why: &str) -> Compat {
     Compat {
         status: Status::Incompatible,
         code: "not_a_fap",
-        reason: format!("not a loadable FAP: {why}"),
+        reason: format!("This isn't an app your Flipper can load: {why}."),
         blocked: true,
         firmware_api: fw.text(),
         app_api: String::new(),

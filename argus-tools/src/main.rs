@@ -18,7 +18,7 @@ use argus_tools::{fap, Error, Result};
 /// The Argus app's own version (the VERSION file at the top of the repository, read when this is built), as the app reports it.
 const APP_VERSION: &str = include_str!("../../VERSION").trim_ascii();
 
-const HELP: &str = "argus-tools — Argus_App's logic (JSON on stdout)
+const HELP: &str = "argus-tools: the tools of the Argus app on the command line. Each command prints JSON.
 
   fap inspect FILE [--api 88.2[/7]]
   package scan PACKAGE --out DIR [--api 88.2/7] [--max-total BYTES]
@@ -48,7 +48,7 @@ impl Args {
         let mut it = raw.into_iter();
         while let Some(a) = it.next() {
             if let Some(name) = a.strip_prefix("--") {
-                let v = it.next().ok_or_else(|| Error::new("usage", format!("--{name} needs a value")))?;
+                let v = it.next().ok_or_else(|| Error::new("usage", format!("--{name} needs a value.")))?;
                 flags.entry(name.to_string()).or_default().push(v);
             } else {
                 pos.push(a);
@@ -63,17 +63,17 @@ impl Args {
         self.flags.get(k).cloned().unwrap_or_default()
     }
     fn need(&self, k: &str) -> Result<&str> {
-        self.get(k).ok_or_else(|| Error::new("usage", format!("--{k} is required")))
+        self.get(k).ok_or_else(|| Error::new("usage", format!("--{k} is missing.")))
     }
     fn path(&self, k: &str) -> Result<PathBuf> {
         Ok(PathBuf::from(self.need(k)?))
     }
     fn fw(&self) -> Result<FirmwareApi> {
         let s = self.get("api").unwrap_or("88.2/7");
-        FirmwareApi::parse(s).ok_or_else(|| Error::new("usage", "--api is MAJOR.MINOR or MAJOR.MINOR/TARGET, e.g. 88.2/7"))
+        FirmwareApi::parse(s).ok_or_else(|| Error::new("usage", "--api needs MAJOR.MINOR or MAJOR.MINOR/TARGET, such as 88.2/7."))
     }
     fn usize(&self, k: &str, d: usize) -> Result<usize> {
-        self.get(k).map(|v| v.parse().map_err(|_| Error::new("usage", format!("--{k} is a number")))).unwrap_or(Ok(d))
+        self.get(k).map(|v| v.parse().map_err(|_| Error::new("usage", format!("--{k} needs a number.")))).unwrap_or(Ok(d))
     }
 }
 
@@ -113,7 +113,7 @@ fn run(raw: Vec<String>) -> Result<Value> {
         ["package", "scan", pkg] => {
             let mut limits = Limits::default();
             if let Some(m) = a.get("max-total") {
-                limits.total_bytes = m.parse().map_err(|_| Error::new("usage", "--max-total is a number"))?;
+                limits.total_bytes = m.parse().map_err(|_| Error::new("usage", "--max-total needs a number."))?;
             }
             let fw = if a.get("api") == Some("none") { None } else { Some(a.fw()?) };
             let r = package::scan(Path::new(pkg), &a.path("out")?, limits, fw)?;
@@ -141,12 +141,12 @@ fn run(raw: Vec<String>) -> Result<Value> {
             let src = match (a.get("source"), a.get("git")) {
                 (Some(dir), None) => limbo::Source::Folder(Path::new(dir)),
                 (None, Some(url)) => limbo::Source::Git { url, git_ref: a.get("ref"), subdir: a.get("subdir").unwrap_or("") },
-                _ => return Err(Error::new("usage", "give exactly one of --source DIR or --git URL")),
+                _ => return Err(Error::new("usage", "Use either --source DIR or --git URL.")),
             };
             let r = limbo::build(src, &o, &mut |m| progress(m))?;
             Ok(ok(serde_json::to_value(r)?))
         }
-        _ => Err(Error::new("usage", format!("unknown command; {HELP}"))),
+        _ => Err(Error::new("usage", format!("Unknown command.\n\n{HELP}"))),
     }
 }
 
@@ -177,7 +177,7 @@ fn snapshot_cmd(sub: &str, a: &Args) -> Result<Value> {
             let d = match (a.get("to"), a.get("listing")) {
                 (Some(to), None) => snapshot::diff_snapshots(&from, &snaps.load(to)?),
                 (None, Some(l)) => snapshot::diff_listing(&from, &read_listing(Path::new(l))?),
-                _ => return Err(Error::new("usage", "give --to ID or --listing FILE")),
+                _ => return Err(Error::new("usage", "Use either --to ID or --listing FILE.")),
             };
             Ok(ok(serde_json::to_value(d)?))
         }
@@ -211,7 +211,7 @@ fn snapshot_cmd(sub: &str, a: &Args) -> Result<Value> {
             }
             Ok(ok(json!({"objects_checked": checked.len(), "bad": bad})))
         }
-        _ => Err(Error::new("usage", "snapshot list|plan|create|show|diff|restore-plan|delete|gc|verify")),
+        _ => Err(Error::new("usage", "Use snapshot list|plan|create|show|diff|restore-plan|delete|gc|verify.")),
     }
 }
 
@@ -262,7 +262,7 @@ fn capture_cmd(sub: &str, a: &Args) -> Result<Value> {
             let tags = lib.tag(&sha, &a.all("add"), &a.all("remove"))?;
             Ok(ok(json!({"sha256": sha, "tags": tags})))
         }
-        _ => Err(Error::new("usage", "capture index|search|show|explain|dupes|tag")),
+        _ => Err(Error::new("usage", "Use capture index|search|show|explain|dupes|tag.")),
     }
 }
 

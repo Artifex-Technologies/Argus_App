@@ -24,12 +24,12 @@ static QJsonObject parseOutput(const QByteArray &out)
     // the last non-empty line is the result
     const auto lines = out.trimmed().split('\n');
     if(lines.isEmpty() || lines.last().trimmed().isEmpty()) {
-        return failure(QStringLiteral("no_output"), QStringLiteral("argus-tools printed nothing"));
+        return failure(QStringLiteral("no_output"), QStringLiteral("There was no answer from argus-tools."));
     }
     QJsonParseError err;
     const auto doc = QJsonDocument::fromJson(lines.last(), &err);
     if(err.error != QJsonParseError::NoError || !doc.isObject()) {
-        return failure(QStringLiteral("bad_output"), QStringLiteral("argus-tools printed something that is not JSON"));
+        return failure(QStringLiteral("bad_output"), QStringLiteral("The answer from argus-tools can't be read."));
     }
     return doc.object();
 }
@@ -99,7 +99,7 @@ QJsonObject ArgusTools::runSync(const QStringList &args, int timeoutMs)
 {
     const auto prog = program();
     if(prog.isEmpty()) {
-        return failure(QStringLiteral("no_tools"), QStringLiteral("argus-tools is not installed (build it with cargo in argus-tools/)"));
+        return failure(QStringLiteral("no_tools"), QStringLiteral("Couldn't find argus-tools. Install it, or build it with cargo in argus-tools/."));
     }
     QProcess p;
     p.setProgram(prog);
@@ -112,7 +112,7 @@ QJsonObject ArgusTools::runSync(const QStringList &args, int timeoutMs)
     if(!p.waitForFinished(timeoutMs)) {
         p.kill();
         p.waitForFinished(1000);
-        return failure(QStringLiteral("timeout"), QStringLiteral("argus-tools did not answer in time"));
+        return failure(QStringLiteral("timeout"), QStringLiteral("The command argus-tools isn't responding."));
     }
     return parseOutput(p.readAllStandardOutput());
 }
@@ -160,7 +160,7 @@ void ArgusToolsJob::start(int timeoutMs)
     const auto prog = ArgusTools::program();
     if(prog.isEmpty()) {
         QTimer::singleShot(0, this, [this]() {
-            finish(failure(QStringLiteral("no_tools"), QStringLiteral("argus-tools is not installed (build it with cargo in argus-tools/)")));
+            finish(failure(QStringLiteral("no_tools"), QStringLiteral("Couldn't find argus-tools. Install it, or build it with cargo in argus-tools/.")));
         });
         return;
     }
@@ -171,7 +171,7 @@ void ArgusToolsJob::start(int timeoutMs)
         QTimer::singleShot(timeoutMs, this, [this]() {
             if(!m_done) {
                 m_process.kill();
-                finish(failure(QStringLiteral("timeout"), QStringLiteral("argus-tools did not finish in time")));
+                finish(failure(QStringLiteral("timeout"), QStringLiteral("The command argus-tools took too long and was stopped.")));
             }
         });
     }

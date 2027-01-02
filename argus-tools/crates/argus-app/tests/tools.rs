@@ -71,9 +71,9 @@ fn apps_from_a_package_are_installed_only_after_their_dialog() {
     assert_eq!(message(&h), "2 apps in the package, 2 compatible with API 88.2");
     h.settle();
     assert!(h.shows("Snake Game"));
-    h.click("Check the card");
+    h.click("Check the SD card");
     idle(&mut h, "the plan");
-    assert_eq!(message(&h), "2 new, 0 already on the card (asks before overwriting), 0 refused");
+    assert_eq!(message(&h), "2 new, 0 already on the SD card, 0 can't be installed");
     assert!(fake.changes().is_empty(), "planning only looks");
     h.click("Install…");
     assert!(h.shows("Install apps?"));
@@ -83,30 +83,30 @@ fn apps_from_a_package_are_installed_only_after_their_dialog() {
     h.click("Install…");
     h.click("Install");
     idle(&mut h, "the install");
-    assert_eq!(message(&h), "Installed 2, kept 0 existing, refused 0, failed 0");
+    assert_eq!(message(&h), "Installed 2 apps.");
     let writes = app_writes(&fake);
     assert_eq!(writes.len(), 2, "{writes:?}");
     assert!(writes.iter().all(|w| w.contains("/ext/apps/")), "{writes:?}");
     assert!(fake.changes().iter().all(|c| c.contains("/ext/apps")), "{:?}", fake.changes());
 
     // again: both are there now; nothing is overwritten unless ticked
-    h.click("Check the card");
+    h.click("Check the SD card");
     idle(&mut h, "the plan again");
-    assert_eq!(message(&h), "0 new, 2 already on the card (asks before overwriting), 0 refused");
+    assert_eq!(message(&h), "0 new, 2 already on the SD card, 0 can't be installed");
     assert!(!h.is_enabled("Install…"), "nothing to do until an overwrite is ticked");
-    h.click("on the card: overwrite");
+    h.click("Replace the one on the SD card");
     h.click("Install…");
-    assert!(h.shows("Install apps?") && h.shows_text("1 of them over an app already there"));
+    assert!(h.shows("Install apps?") && h.shows_text("These are already there and will be replaced: /ext/apps/"));
     h.click("Install");
     idle(&mut h, "the second install");
-    assert_eq!(message(&h), "Installed 1, kept 1 existing, refused 0, failed 0");
+    assert_eq!(message(&h), "Installed 1 app. Kept 1 already on the SD card.");
     assert_eq!(app_writes(&fake).len(), 3);
 
     // the check-up reads them back
     h.click("Check-up");
-    h.click("Check the apps on the card");
+    h.click("Check the apps on the SD card");
     idle(&mut h, "the check-up");
-    assert_eq!(message(&h), "2 apps on the card: 0 will not load on API 88.2, 0 unknown");
+    assert_eq!(message(&h), "2 apps on the SD card: 0 won't load on API 88.2, 0 unknown");
     h.settle();
     h.snapshot("tools-checkup");
 }
@@ -127,7 +127,7 @@ fn snapshots_are_taken_compared_restored_and_deleted() {
     assert!(fake.changes().is_empty(), "a snapshot only reads");
     let row = h.widgets().into_iter().find(|w| w.label.contains(&snaps[0].id)).unwrap().label;
     h.click(&row);
-    h.click("Compare with the card");
+    h.click("Compare with the SD card");
     idle(&mut h, "the comparison");
     assert!(message(&h).contains(": 0 added, 0 removed, 0 changed"), "{}", message(&h));
 
@@ -135,14 +135,14 @@ fn snapshots_are_taken_compared_restored_and_deleted() {
     h.set_field(1, "/ext/nfc");
     h.click("Plan a restore");
     idle(&mut h, "the plan");
-    assert!(message(&h).starts_with("Restoring would create 0 and overwrite 0 file(s)"), "{}", message(&h));
+    assert!(message(&h).starts_with("A restore creates 0 files and replaces 0."), "{}", message(&h));
     assert!(!h.is_enabled("Restore…"));
 
     // the card's /ext/nfc/badge.nfc goes away (through the file manager, behind its own dialog): now the plan creates it
     h.click("TOOLS");
     h.click("Files");
-    h.wait("the storages", |h| h.has("SD Card"));
-    h.double_click("SD Card");
+    h.wait("the storages", |h| h.has("SD card"));
+    h.double_click("SD card");
     h.wait("the listing", |h| h.shows("nfc"));
     h.double_click("nfc");
     h.wait("the nfc listing", |h| h.shows("badge.nfc"));
@@ -156,16 +156,16 @@ fn snapshots_are_taken_compared_restored_and_deleted() {
     h.click(&row);
     h.click("Plan a restore");
     idle(&mut h, "the plan");
-    assert!(message(&h).starts_with("Restoring would create 1 and overwrite 0 file(s)"), "{}", message(&h));
+    assert!(message(&h).starts_with("A restore creates 1 file and replaces 0."), "{}", message(&h));
     h.click("Restore…");
-    assert!(h.shows("Restore from the snapshot?"));
+    assert!(h.shows("Restore from this snapshot?"));
     h.click("Cancel");
     h.settle();
     assert_eq!(fake.changes().len(), before, "cancelled: nothing written");
     h.click("Restore…");
     h.click("Restore");
     idle(&mut h, "the restore");
-    assert!(message(&h).starts_with("Restored 1 file(s)"), "{}", message(&h));
+    assert!(message(&h).starts_with("Restored 1 file from "), "{}", message(&h));
     let after: Vec<String> = fake.changes()[before..].to_vec();
     assert!(after.iter().any(|c| c.contains("StorageWriteRequest /ext/nfc/badge.nfc")), "{after:?}");
     assert!(after.iter().all(|c| c.contains("/ext/nfc")), "only the restored folder: {after:?}");
@@ -173,7 +173,7 @@ fn snapshots_are_taken_compared_restored_and_deleted() {
     // deleting the snapshot asks
     h.click(&row);
     h.click("Delete…");
-    assert!(h.shows(&format!("Delete snapshot {}?", snaps[0].id)));
+    assert!(h.shows("Delete this snapshot?") && h.shows_text(&snaps[0].id));
     h.click("Cancel");
     h.settle();
     assert_eq!(h.app.tools_state().snapshots.len(), 1);
@@ -188,10 +188,10 @@ fn snapshots_are_taken_compared_restored_and_deleted() {
 fn the_capture_library_reads_the_card_and_keeps_tags() {
     let (mut h, fake) = tools("tools-captures", FakeFlipper::standard().with_captures());
     h.click("Captures");
-    h.click("Read from the card");
+    h.click("Read from the SD card");
     idle(&mut h, "the read");
     let m = message(&h);
-    assert!(m.starts_with("Read ") && m.contains("The library holds"), "{m}");
+    assert!(m.starts_with("Read ") && m.contains("The library has"), "{m}");
     idle(&mut h, "the search");
     let found = h.app.tools_state().captures.clone();
     assert!(!found.is_empty());
@@ -228,9 +228,9 @@ fn the_capture_library_reads_the_card_and_keeps_tags() {
     h.click("Search");
     idle(&mut h, "the search");
     assert_eq!(h.app.tools_state().captures.len(), 1);
-    h.click("Duplicates");
+    h.click("Find duplicates");
     idle(&mut h, "the duplicates");
-    assert!(message(&h).ends_with("group(s) of duplicates"));
+    assert!(message(&h).ends_with(" of duplicates"));
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn the_rebuild_never_reaches_limbo_here_and_the_card_tools_wait_for_a_device() {
     h.set_field(0, PACKAGE);
     h.click("Open");
     idle(&mut h, "the package");
-    assert!(!h.is_enabled("Check the card"));
+    assert!(!h.is_enabled("Check the SD card"));
     h.click("Snapshots");
     assert!(!h.is_enabled("Take a snapshot"));
     h.click("Rebuild");
@@ -256,7 +256,18 @@ fn the_rebuild_never_reaches_limbo_here_and_the_card_tools_wait_for_a_device() {
     h.set_field(0, src.to_str().unwrap());
     h.click("Build in Limbo");
     idle(&mut h, "the rebuild");
-    assert_eq!(message(&h), "ERROR Limbo is not running here (no agent socket); nothing was sent");
+    assert_eq!(
+        message(&h),
+        "ERROR Couldn't connect to Limbo. Check that it's installed and its agent service is running. Nothing was sent."
+    );
+    // without a library the message names the buttons that make one
+    h.click("Captures");
+    h.click("Find duplicates");
+    idle(&mut h, "the duplicates");
+    let m = message(&h);
+    assert!(m.starts_with("ERROR There's no capture library yet."), "{m}");
+    let named: Vec<&str> = m.split('“').skip(1).filter_map(|s| s.split('”').next()).collect();
+    assert!(named.len() == 2 && named.iter().all(|b| h.shows(b)), "{m}");
 }
 
 #[test]
@@ -264,7 +275,7 @@ fn the_picker_fills_a_dialogs_field() {
     let (mut h, _fake) = tools("tools-picker", FakeFlipper::standard());
     h.click("TOOLS");
     h.click("Actions");
-    h.click("Backup");
+    h.click("Back up");
     // a fixed name, so the picture does not change with the clock
     h.set_field(0, h.dir.join("home/backup.tgz").to_str().unwrap());
     let name = "backup.tgz";
@@ -375,7 +386,7 @@ fn a_rebuild_runs_in_limbo_and_keeps_the_built_app() {
     h.set_field(0, src.to_str().unwrap());
     h.click("Build in Limbo");
     idle(&mut h, "the rebuild");
-    assert_eq!(message(&h), "Built 1 app(s) in Limbo");
+    assert_eq!(message(&h), "Built 1 app in Limbo");
     h.settle();
     assert!(h.shows_text("snake_game.fap (") && h.shows_text("Compatible"), "the built app and its verdict for API 88.2");
     assert!(h.shows_text("ufbt: done"), "the build's log");

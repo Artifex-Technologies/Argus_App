@@ -42,7 +42,8 @@ Needs Qt 6 from your distribution (built against the Qt 6 in Arch Linux at relea
 On Arch, CachyOS and other Arch-based systems:
   sudo pacman -S --needed qt6-base qt6-declarative qt6-svg qt6-5compat qt6-serialport libusb
 
-Let your user reach the Flipper (installs udev rules, asks for sudo), then replug it:
+Let your account use the Flipper (this installs udev rules with sudo), then plug it in
+again:
   sh setup_rules.sh
 
 Run from this folder:

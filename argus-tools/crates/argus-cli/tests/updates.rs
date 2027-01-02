@@ -265,9 +265,9 @@ fn finish_without_a_country_writes_no_region_data() {
     let args = ["recovery", "finish", bundle.to_str().unwrap(), "--yes"];
     for (region, means) in [
         (1, "the bands built in for Europe and Russia"),
-        (2, "the bands built in for the USA, Canada and Australia"),
+        (2, "the bands built in for the USA, Canada, and Australia"),
         (3, "the bands built in for Japan"),
-        (4, "its Sub-GHz app does not open and it sends on no frequency"),
+        (4, "its Sub-GHz app won't open and it can't send on any frequency"),
     ] {
         let (st, j, dump, requests) = on_device(&s, FakeFlipper::standard().with_region(region), &args);
         assert_eq!(st, 0, "{j}");
@@ -345,7 +345,7 @@ fn a_repair_without_a_country_ends_without_region_data() {
     let (st, j, chip, dump, requests) = through_the_bootloader(&s, device, &args);
     assert_eq!((st, j["ok"].as_bool()), (0, Some(true)), "{j}");
     assert!(chip.booted_firmware);
-    assert!(says_no_country(&j["firmware"]["region_data"]).contains("its Sub-GHz app does not open"), "{j}");
+    assert!(says_no_country(&j["firmware"]["region_data"]).contains("its Sub-GHz app won't open"), "{j}");
     assert_eq!((region_line(&dump), region_writes(&requests)), (None, 0));
     assert!(dump.contains("f /ext/Readme.txt "), "{dump}");
     // from the server's files, the same
@@ -393,7 +393,7 @@ fn a_legacy_update_without_a_country_brings_back_only_a_good_region_file() {
     no_country(&s);
     // none: the backup's good file is what the Flipper has
     let (j, dump, writes) = run(region1().with_old_region_data(), 2);
-    assert!(says_no_country(&j["firmware"]["region_data"]).contains("has the region data of the backup"), "{j}");
+    assert!(says_no_country(&j["firmware"]["region_data"]).contains("has the region data from the backup"), "{j}");
     assert_eq!((region_line(&dump), writes), (region_with(REGION_FILE).as_deref(), 1));
     // the backup's has no country: it stays out and is named
     let (j, dump, writes) = run(region1().with_region_file(REGION_FILE_WITHOUT_COUNTRY), 3);

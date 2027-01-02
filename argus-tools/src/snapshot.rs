@@ -128,17 +128,17 @@ impl Snapshots {
 
     fn manifest_path(&self, id: &str) -> Result<std::path::PathBuf> {
         if !valid_id(id) {
-            return Err(Error::new("bad_id", "a snapshot id is lowercase letters, digits and hyphens"));
+            return Err(Error::new("bad_id", "A snapshot ID can only have lowercase letters, digits, and hyphens."));
         }
         Ok(self.store.root().join("snapshots").join(format!("{id}.json")))
     }
 
     pub fn load(&self, id: &str) -> Result<Snapshot> {
         let p = self.manifest_path(id)?;
-        let raw = fs::read(&p).map_err(|_| Error::new("no_snapshot", format!("there is no snapshot {id}")))?;
+        let raw = fs::read(&p).map_err(|_| Error::new("no_snapshot", format!("There's no snapshot {id}.")))?;
         let s: Snapshot = serde_json::from_slice(&raw)?;
         if s.format != FORMAT {
-            return Err(Error::new("bad_format", format!("snapshot {id} has format {}, expected {FORMAT}", s.format)));
+            return Err(Error::new("bad_format", format!("Snapshot {id} can't be read. It has format {}, not {FORMAT}.", s.format)));
         }
         Ok(s)
     }
@@ -175,7 +175,7 @@ impl Snapshots {
     }
 
     pub fn delete(&self, id: &str) -> Result<()> {
-        fs::remove_file(self.manifest_path(id)?).map_err(|_| Error::new("no_snapshot", format!("there is no snapshot {id}")))
+        fs::remove_file(self.manifest_path(id)?).map_err(|_| Error::new("no_snapshot", format!("There's no snapshot {id}.")))
     }
 
     /// Remove objects no snapshot refers to. Returns (objects removed, bytes freed).
@@ -268,7 +268,7 @@ pub fn create(
     now: u64,
 ) -> Result<Snapshot> {
     if !paths::valid_device_path(&listing.root) {
-        return Err(Error::new("bad_root", "the listing's root is not a device path"));
+        return Err(Error::new("bad_root", "The root of the listing isn't a path on your Flipper."));
     }
     let base = base_snapshot(snaps, base)?;
     let known: BTreeMap<&str, &FileRec> = base.as_ref().map(|b| b.files.iter().map(|f| (f.path.as_str(), f)).collect()).unwrap_or_default();
@@ -428,7 +428,7 @@ pub struct RestorePlan {
 pub fn restore_plan(snaps: &Snapshots, snap: &Snapshot, selector: Option<&str>, device: Option<&Listing>) -> Result<RestorePlan> {
     if let Some(sel) = selector {
         if !paths::valid_device_path(sel) {
-            return Err(Error::new("bad_path", "the path to restore is not a device path"));
+            return Err(Error::new("bad_path", "The path to restore isn't a path on your Flipper."));
         }
     }
     let now: BTreeMap<String, (u64, Option<String>)> = device.map(side_of_listing).unwrap_or_default();

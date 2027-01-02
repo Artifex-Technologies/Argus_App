@@ -184,7 +184,7 @@ fn nesting_is_bounded() {
     let (_d, r) = scan_bytes("deep.tgz", &data, Limits::default());
     let r = r.unwrap();
     assert!(r.apps.is_empty());
-    assert!(r.skipped.iter().any(|s| s.reason == "nested too deep"));
+    assert!(r.skipped.iter().any(|s| s.reason == "too many archives inside each other"));
 }
 
 #[test]
