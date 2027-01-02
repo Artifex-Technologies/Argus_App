@@ -158,7 +158,7 @@ impl ArgusApp {
     fn tools_apps(&mut self, ui: &mut egui::Ui, pal: &Palette, idle: bool, can_card: bool) {
         ui.horizontal(|ui| {
             Self::path_row(ui, "Package", &mut self.tools.package, 420.0);
-            if ui.add_enabled(idle, egui::Button::new("Browse…")).clicked() {
+            if ui.add_enabled(idle && !self.chooser_open(), egui::Button::new("Browse…")).clicked() {
                 self.open_picker(super::PickFor::Package);
             }
             if ui.add_enabled(idle && !self.tools.package.trim().is_empty(), egui::Button::new("Open")).clicked() {

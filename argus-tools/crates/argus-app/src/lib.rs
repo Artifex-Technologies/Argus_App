@@ -9,6 +9,7 @@ pub mod discovery;
 pub mod firmware;
 pub mod fonts;
 pub mod net;
+pub mod portal;
 pub mod recovery;
 pub mod settings;
 pub mod single;

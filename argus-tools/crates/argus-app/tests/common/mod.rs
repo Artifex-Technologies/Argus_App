@@ -163,6 +163,10 @@ pub struct Options {
     /// The accent colour (None: Yggdrasil's purple).
     pub accent: Option<[u8; 3]>,
     pub settings: String,
+    /// The desktop allows motion. Off: the scan line moves with the clock, which no picture of a test could match.
+    pub motion: bool,
+    /// The bus with the stand-in for the desktop's file chooser (None: the app's own picker).
+    pub portal: Option<argus_app::portal::Bus>,
 }
 
 pub struct Harness {
@@ -173,6 +177,10 @@ pub struct Harness {
     /// first frame).
     pub scale: f32,
     pub time: f64,
+    pub focused: bool,
+    pub minimized: bool,
+    /// When egui wants the next frame, counted from the last one (`Duration::MAX`: only when something happens).
+    pub repaint: Duration,
     pub dir: PathBuf,
     events: Vec<Event>,
     nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
@@ -204,17 +212,19 @@ impl Harness {
         let mut settings = format!("check_updates = {}\n", opts.check_updates);
         settings.push_str(&opts.settings);
         std::fs::write(config.join(argus_app::settings::FILE), settings).unwrap();
+        std::fs::write(config.join("panel.conf"), if opts.motion { "reduce_motion = no\n" } else { "reduce_motion = yes\n" }).unwrap();
         let home = dir.join("home");
         std::fs::create_dir_all(&home).unwrap();
         let cfg = Config {
             discovery,
-            config_dir: config,
+            config_dir: config.clone(),
             datastore: dir.join("data/chymaera.db"),
             library_dir: dir.join("data/captures"),
             // an address nothing listens on: a test that did not start an update server must not reach any
             net: opts.net.unwrap_or_else(|| Net::new("https://127.0.0.1:9".into(), None)),
             theme: Some(theme::Source::Fixed { accent: opts.accent }),
-            yggdrasil_config: None,
+            yggdrasil_config: Some(config),
+            portal: opts.portal,
             timeout: Duration::from_secs(2),
             home,
             api_token: "test-token".into(),
@@ -238,6 +248,9 @@ impl Harness {
             size: vec2(argus_app::app::WINDOW[0], argus_app::app::WINDOW[1]),
             scale: 1.0,
             time: 0.0,
+            focused: true,
+            minimized: false,
+            repaint: Duration::ZERO,
             dir: dir.to_path_buf(),
             events: Vec::new(),
             nodes: Vec::new(),
@@ -253,11 +266,13 @@ impl Harness {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             predicted_dt: 1.0 / 60.0,
-            focused: true,
+            focused: self.focused,
             events: std::mem::take(&mut self.events),
             ..Default::default()
         };
-        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.scale);
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.native_pixels_per_point = Some(self.scale);
+        (window.minimized, window.occluded) = (Some(self.minimized), Some(false));
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(input, |ui| app.ui(ui));
         self.time += 1.0 / 60.0;
@@ -289,6 +304,7 @@ impl Harness {
         }
         for (_, v) in out.viewport_output {
             self.viewport_commands.extend(v.commands);
+            self.repaint = v.repaint_delay;
         }
         self.shapes = out.shapes;
     }

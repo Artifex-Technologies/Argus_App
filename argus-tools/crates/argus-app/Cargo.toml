@@ -24,6 +24,10 @@ argus-tools = { path = "../.." }
 serde_json = "1"
 png = "0.18"
 
+# the desktop's file chooser (the FileChooser portal); eframe's screen reader link has it in the tree already
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
 [dev-dependencies]
 flipper-fake = { path = "../flipper-fake" }
 # the tests' own CA for the local update server

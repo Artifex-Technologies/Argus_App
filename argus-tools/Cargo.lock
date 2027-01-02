@@ -257,6 +257,7 @@ dependencies = [
  "png",
  "serde_json",
  "ureq",
+ "zbus",
 ]
 
 [[package]]

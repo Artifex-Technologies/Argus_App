@@ -302,6 +302,44 @@ pub fn yggdrasil_config() -> Option<PathBuf> {
         .map(|c| c.join("yggdrasil"))
 }
 
+/// Whether `panel.conf` says that nothing may move that need not: Reduce motion or calm mode, as yggdrasil-conf reads it.
+pub fn parse_reduced(text: &str) -> bool {
+    let (mut reduce, mut calm) = (false, false);
+    for line in text.lines() {
+        // a comment is a line of its own there (`#key` is no key)
+        let Some((k, v)) = line.split_once('=') else { continue };
+        match (k.trim(), v.trim()) {
+            ("reduce_motion", v) => reduce = matches!(v, "yes" | "true" | "on" | "1"),
+            ("calm", "on" | "saver") => calm = true,
+            ("calm", "off") => calm = false,
+            _ => {}
+        }
+    }
+    reduce || calm
+}
+
+/// Yggdrasil's Settings > Accessibility > Reduce motion, read at most once a second, and only when something wants to move.
+pub struct Motion {
+    dir: Option<PathBuf>,
+    reduced: bool,
+    checked: f64,
+}
+
+impl Motion {
+    pub fn new(dir: Option<PathBuf>) -> Motion {
+        Motion { dir, reduced: false, checked: f64::NEG_INFINITY }
+    }
+
+    pub fn reduced(&mut self, now: f64) -> bool {
+        if now - self.checked >= 1.0 {
+            self.checked = now;
+            let text = self.dir.as_ref().and_then(|d| std::fs::read_to_string(d.join("panel.conf")).ok());
+            self.reduced = text.is_some_and(|t| parse_reduced(&t));
+        }
+        self.reduced
+    }
+}
+
 /// The accent in use, refreshed from its source at most once a second (by the app's clock).
 pub struct Theme {
     pub source: Source,
@@ -365,6 +403,14 @@ mod tests {
         assert_eq!(parse_appearance(""), None);
         assert_eq!(parse_appearance("style = light\naccent = 40, 160, 90 # green\n"), Some([40, 160, 90]));
         assert_eq!(parse_appearance("style=dark\naccent=1,2\n"), None);
+    }
+
+    #[test]
+    fn reduced_motion_is_read_as_yggdrasil_reads_it() {
+        assert!(!parse_reduced("") && !parse_reduced("reduce_motion = no\ncalm = off\n"));
+        assert!(parse_reduced("layout = windows\nreduce_motion = yes\n") && !parse_reduced("#reduce_motion = yes\n"));
+        assert!(parse_reduced("calm = saver\n") && parse_reduced("calm = on\nreduce_motion = no\n"));
+        assert!(!parse_reduced("calm = something else\n"));
     }
 
     #[test]

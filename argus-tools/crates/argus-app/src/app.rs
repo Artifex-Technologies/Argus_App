@@ -14,8 +14,9 @@
 //! - **Motion** as the QML's Behaviors: overlays and dialogs fade in 150 ms (InOutQuad), the device view slides between
 //!   the home position and the operation position in 350 ms (InOutQuad), the log drawer opens in 500 ms (InOutQuad), the
 //!   connection spinner turns once in 1.5 s, the progress dots step every 500 ms, the keypad's long press comes after
-//!   350 ms and repeats every 150 ms. egui asks for frames only while something moves: an idle window does no work (no
-//!   scanline sweep, which qFlipper's grid background runs for ever).
+//!   350 ms and repeats every 150 ms. egui asks for frames only while something moves. The scan line over the card's
+//!   grid (GridBackground.qml) sweeps down in 4 s, [`SCAN_FPS`] steps a second, only while the window is in front and
+//!   the desktop doesn't reduce motion; otherwise an idle window does no work.
 //!
 //! Nothing that changes the device runs without its confirmation dialog: every such action becomes an [`Action`] held by
 //! a [`Dialog`], and only the dialog's confirm button hands it to [`ArgusApp::execute`].
@@ -90,6 +91,8 @@ pub fn window_size(ctx: &egui::Context, log_open: bool) {
 const FADE: f32 = 0.150;
 const SLIDE: f32 = 0.350;
 const DRAWER: f32 = 0.500;
+/// How often the scan line moves on, by one row: qFlipper's 4 s for a sweep, in steps.
+pub const SCAN_FPS: f64 = 17.0;
 const LONG_PRESS: f64 = 0.350;
 const REPEAT: f64 = 0.150;
 
@@ -104,8 +107,10 @@ pub struct Config {
     pub net: Net,
     /// A fixed style instead of Settings' choice (the tests).
     pub theme: Option<theme::Source>,
-    /// Yggdrasil's config folder (appearance.conf), for "follow the system".
+    /// Yggdrasil's config folder: appearance.conf for "follow the system", panel.conf for reduced motion.
     pub yggdrasil_config: Option<PathBuf>,
+    /// The bus of the desktop's file chooser; without one the app uses its own picker.
+    pub portal: Option<crate::portal::Bus>,
     /// The RPC timeout.
     pub timeout: Duration,
     /// Where save dialogs start (the home folder).
@@ -305,6 +310,9 @@ pub struct ArgusApp {
     cfg: Config,
     pub settings: Settings,
     theme: Theme,
+    motion: theme::Motion,
+    /// When the scan line began to sweep (the frame clock); `None` while it does not.
+    scan_since: Option<f64>,
     bridge: Arc<Mutex<Bridge>>,
     api: Option<Api>,
     waker: Option<Waker>,
@@ -344,6 +352,8 @@ pub struct ArgusApp {
     tools_tx: Sender<crate::tools::Reply>,
     tools_rx: Receiver<crate::tools::Reply>,
     picker: Option<Picker>,
+    /// The desktop's file chooser while it is open, and the field it fills.
+    chooser: Option<(PickFor, crate::portal::Ask)>,
     keypad: Keypad,
     console_note: String,
 }
@@ -363,6 +373,8 @@ impl ArgusApp {
         ArgusApp {
             settings,
             theme: Theme::new(source),
+            motion: theme::Motion::new(cfg.yggdrasil_config.clone()),
+            scan_since: None,
             bridge,
             api: None,
             waker: None,
@@ -398,6 +410,7 @@ impl ArgusApp {
             tools_tx,
             tools_rx,
             picker: None,
+            chooser: None,
             keypad: Keypad::default(),
             console_note: String::new(),
             cfg,
@@ -1098,10 +1111,7 @@ impl ArgusApp {
         };
         let new_path = |i: usize| -> Result<PathBuf, String> {
             let p = path(i)?;
-            if std::fs::symlink_metadata(&p).is_ok() {
-                return Err(format!("{} already exists. Choose another name.", p.display()));
-            }
-            Ok(p)
+            taken(&p).map_or(Ok(p), Err)
         };
         match action {
             Action::Backup => {
@@ -1332,6 +1342,7 @@ impl ArgusApp {
         }
 
         self.dialog_ui(&ctx, &pal);
+        self.poll_chooser(&ctx);
         self.picker_ui(&ctx, &pal);
         self.settings_ui(&ctx, &pal);
         if let Some(op) = self.busy {
@@ -1387,14 +1398,14 @@ impl ArgusApp {
 
     fn card(&mut self, ui: &mut egui::Ui, card: Rect, pal: &Palette) {
         let ctx = ui.ctx().clone();
-        // GridBackground.qml: a dark gradient, a still grid of 30 cells across (its scanline sweep stays off: an idle
-        // window does no work), a 3 px bright border
+        // GridBackground.qml: a dark gradient, the scan line, a grid of 30 cells across, a 3 px bright border
         let p = ui.painter().with_clip_rect(card);
         draw::gradient_polygon(&p, &draw::rounded(card, 9.0), &[(card.top(), pal.card_top), (card.bottom(), pal.card_bottom)]);
         let inner = card.shrink(3.0);
         let grid = Stroke::new(2.0, pal.grid.gamma_multiply(0.15));
         let cell = inner.width() / 30.0;
         let gp = p.with_clip_rect(inner);
+        self.scan_line(&gp, inner, pal);
         let mut k = cell;
         while k < inner.width() {
             let x = inner.left() + k.floor();
@@ -1459,6 +1470,20 @@ impl ArgusApp {
         if tools > 0.0 {
             self.layer(ui, "tools", card, tools, self.tools_open && !self.console, |app, ui| app.tools_ui(ui, card, pal));
         }
+    }
+
+    /// The sweep of GridBackground.qml, in rows of the pixel look: it asks for the next frame only while it is seen moving.
+    fn scan_line(&mut self, p: &egui::Painter, area: Rect, pal: &Palette) {
+        let ctx = p.ctx();
+        let (now, seen, early) = ctx.input(|i| (i.time, i.focused && i.viewport().visible() != Some(false), f64::from(i.predicted_dt)));
+        if !seen || self.covered() || self.motion.reduced(now) {
+            self.scan_since = None;
+            return;
+        }
+        let steps = (now - *self.scan_since.get_or_insert(now)) * SCAN_FPS;
+        draw::scan_line(p, area, steps as usize, pal);
+        // egui wakes a frame earlier than it is asked to, which would draw the same step twice; 1 ms so it never falls short
+        ctx.request_repaint_after(Duration::from_secs_f64((1.0 - steps.fract()) / SCAN_FPS + early + 0.001));
     }
 
     /// One overlay at `alpha`; an overlay that is fading out, or under a dialog, takes no input. Each has an explicit id
@@ -2424,6 +2449,7 @@ impl ArgusApp {
         let Some(mut d) = self.dialog.take() else { return };
         let mut result: Option<bool> = None;
         let mut browse: Option<usize> = None;
+        let choosing = self.chooser_open();
         let resp = modal(Id::new("confirm"), pal).show(ctx, |ui| {
             let t = ctx.animate_bool_with_time_and_easing(Id::new("confirm-fade"), true, FADE, ease);
             ui.multiply_opacity(t);
@@ -2447,7 +2473,7 @@ impl ArgusApp {
                                 egui::TextEdit::singleline(&mut f.value).id(Id::new(("dialog-field", i))).desired_width(DIALOG_W - 180.0),
                             );
                             if ui
-                                .add(QButton::fit("Browse…", Kind::Small { highlighted: false }, pal, 26.0))
+                                .add_enabled(!choosing, QButton::fit("Browse…", Kind::Small { highlighted: false }, pal, 26.0))
                                 .on_hover_text(if matches!(f.kind, FieldKind::Save) { "Choose where to save" } else { "Choose a file" })
                                 .clicked()
                             {
@@ -2707,6 +2733,11 @@ fn error_title(op: Op) -> &'static str {
         Op::Rename => "Couldn't rename",
         Op::Captures => "Couldn't pull the captures",
     }
+}
+
+/// Why `p` cannot be a new file: there is something with that name.
+fn taken(p: &Path) -> Option<String> {
+    std::fs::symlink_metadata(p).is_ok().then(|| format!("{} already exists. Choose another name.", p.display()))
 }
 
 /// A field naming a file to read.

@@ -36,8 +36,9 @@ jobs:
     timeout-minutes: 45
     container: archlinux:latest
     steps:
+      # dbus: the app's tests play the desktop's file chooser on a dbus-daemon of their own
       - name: Tools
-        run: pacman -Syu --noconfirm --needed git rust base-devel protobuf sqlite
+        run: pacman -Syu --noconfirm --needed git rust base-devel protobuf sqlite dbus
 
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0, pinned by commit
